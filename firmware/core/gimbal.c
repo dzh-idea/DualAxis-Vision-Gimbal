@@ -44,6 +44,10 @@ void gimbal_sensor(Gimbal *g, const float acc[3], const float gyro[3],
     g->skew_us=a>b ? a-b : b-a;
     if (g->skew_us>3000 || a>16000 || b>16000 ||
         !fusion_update(&g->imu,g->cfg.mount,acc,gyro,gyro_us)) {
+        /* The arming interlock must see the reject even before the next
+           100 Hz tick. Require a new uninterrupted stationary interval. */
+        g->imu.ready=false;
+        g->imu.steady=0;
         ++g->sensor_errors;
         if (active(g)) gimbal_fault(g,SENSOR);
         return;
@@ -162,7 +166,7 @@ static unsigned dispatch(Gimbal *g, const Packet *p)
         g->token_ms=g->ms;
         g->token+=g->us+1;
         g->remote_ms=p->ms;
-        g->local_ms=g->ms;
+        g->local_ms=g->drift_epoch_ms=g->ms;
         g->rx_seq=p->seq;
         return 0;
     }
@@ -176,11 +180,18 @@ static unsigned dispatch(Gimbal *g, const Packet *p)
     uint16_t advance=(uint16_t)(p->seq-g->rx_seq);
     uint32_t remote=p->ms-g->remote_ms, local=g->ms-g->local_ms;
     if (!g->session || !advance || advance>=32768 || remote>=0x80000000u) return 2;
-    /* Compare intervals only. Re-anchor at smaller transit delay, allow oscillator drift. */
+    /* Compare intervals only. The lower envelope tracks transit time.
+       Limit drift correction by elapsed time (100 ppm), never packet count.
+       Do not bank unused credit or apply it to this packet's age. */
     uint32_t delay=local>remote ? local-remote : 0;
     if (delay>120) return 2;
+    uint32_t credit=0;
+    if (g->ms-g->drift_epoch_ms>=10000u) {
+        g->drift_epoch_ms=g->ms;
+        if (remote && delay) credit=1;
+    }
     g->remote_ms=p->ms;
-    g->local_ms=g->ms-(delay>0 && remote>0 ? delay-1 : delay);
+    g->local_ms=g->ms-(delay-credit);
     g->rx_seq=p->seq;
     switch (p->kind) {
     case HEARTBEAT: g->last_beat=g->ms; return 0;

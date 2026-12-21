@@ -31,6 +31,10 @@ class Recorder:
     def __call__(self, stream, item):
         if self._failure is not None:
             raise OSError("Session recorder failed") from self._failure
+        # Keep the image source identifiable if vision.csv is copied without
+        # its session metadata. A recorded video is always an offline input.
+        if stream == "vision":
+            item = dict(item, source=self.opts.source)
         try:
             if self.opts.source in ("synthetic", "video"):
                 self._queue.put((stream, item), timeout=5)

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 570" role="img">
+  <title>Visual tracking and inertial stabilization on a two-axis gimbal</title>
+  <desc>A Raspberry Pi sends camera corrections to an STM32G474RE. The microcontroller uses BMI088 measurements and encoder feedback to coordinate two F32C brushless motor drives. Faults inhibit motion.</desc>
+  <rect width="1120" height="570" rx="14" fill="#f6f9fb"/>
+  <g font-family="Arial, sans-serif" text-anchor="middle" fill="#142e43">
+    <text x="34" y="44" text-anchor="start" font-size="25" font-weight="bold">From camera error to motor position</text>
+    <text x="1086" y="42" text-anchor="end" font-size="15" fill="#3e6276">HARDWARE ARCHITECTURE</text>
+    <rect x="20" y="73" width="287" height="441" rx="12" fill="#e4f2f6"/>
+    <rect x="396" y="73" width="328" height="441" rx="12" fill="#e6eef8"/>
+    <rect x="813" y="73" width="287" height="441" rx="12" fill="#e4f2ee"/>
+    <g font-size="21" font-weight="bold">
+      <text text-anchor="middle" x="164" y="112" fill="#006684">Raspberry Pi 4B</text>
+      <text text-anchor="middle" x="560" y="112" fill="#264f87">STM32G474RE</text>
+      <text text-anchor="middle" x="956" y="112" fill="#116452">Gimbal assembly</text>
+    </g>
+    <g fill="#fff" stroke="#9db9c6" stroke-width="1.4">
+      <rect x="42" y="139" width="243" height="74" rx="7"/>
+      <rect x="42" y="249" width="243" height="103" rx="7"/>
+      <rect x="42" y="401" width="243" height="87" rx="7"/>
+      <rect x="417" y="139" width="286" height="74" rx="7"/>
+      <rect x="417" y="249" width="286" height="103" rx="7"/>
+      <rect x="417" y="401" width="286" height="87" rx="7" fill="#fff7eb" stroke="#cc9767"/>
+      <rect x="833" y="139" width="241" height="74" rx="7"/>
+      <rect x="833" y="249" width="241" height="103" rx="7"/>
+      <rect x="833" y="401" width="241" height="87" rx="7"/>
+    </g>
+    <g font-size="19" font-weight="bold">
+      <text text-anchor="middle" x="164" y="169">USB camera</text>
+      <text text-anchor="middle" x="164" y="278">OpenCV tracking</text>
+      <text text-anchor="middle" x="164" y="431">UART session</text>
+      <text text-anchor="middle" x="560" y="169">Attitude fusion · 200 Hz</text>
+      <text text-anchor="middle" x="560" y="278">Outer loop · 100 Hz</text>
+      <text text-anchor="middle" x="560" y="431" fill="#8f4515">Motion interlocks</text>
+      <text text-anchor="middle" x="953" y="169">BMI088 IMU</text>
+      <text text-anchor="middle" x="953" y="278">Two F32C drives</text>
+      <text text-anchor="middle" x="953" y="431">Yaw and pitch</text>
+    </g>
+    <g font-size="17" fill="#264659">
+      <text text-anchor="middle" x="164" y="194">Latest frame only</text>
+      <text text-anchor="middle" x="164" y="306">Color marker to</text>
+      <text text-anchor="middle" x="164" y="330">line-of-sight correction</text>
+      <text text-anchor="middle" x="164" y="457">Heartbeat, mode and</text>
+      <text text-anchor="middle" x="164" y="478">telemetry checks</text>
+      <text text-anchor="middle" x="560" y="194">Quaternion and gyro rates</text>
+      <text text-anchor="middle" x="560" y="306">Attitude control or</text>
+      <text text-anchor="middle" x="560" y="330">coordinated joint profiles</text>
+      <text text-anchor="middle" x="560" y="457">Travel, slew and age limits</text>
+      <text text-anchor="middle" x="560" y="478">STOP and latched faults</text>
+      <text text-anchor="middle" x="953" y="194">On the moving payload</text>
+      <text text-anchor="middle" x="953" y="306">Internal field-oriented</text>
+      <text text-anchor="middle" x="953" y="330">control and encoders</text>
+      <text text-anchor="middle" x="953" y="457">Brushless motors</text>
+      <text text-anchor="middle" x="953" y="478">and slip-ring wiring</text>
+    </g>
+    <g fill="none" stroke-width="2.6" stroke-linejoin="round">
+      <path stroke="#225885" d="M164 213V240 M560 213V240 M164 401V361 M285 277H408 M703 277H824 M953 352V392"/>
+      <path stroke="#12715b" d="M417 325H294 M833 325H712 M833 176H712 M1074 446H1088V176H1082"/>
+      <path stroke="#a5571a" d="M560 401V361"/>
+    </g>
+    <path fill="#225885" d="M158 237h12l-6 12z M554 237h12l-6 12z M158 364h12l-6 -12z M405 271v12l12 -6z M821 271v12l12 -6z M947 389h12l-6 12z"/>
+    <path fill="#12715b" d="M297 319v12l-12 -6z M715 319v12l-12 -6z M715 170v12l-12 -6z M1084 170v12l-10 -6z"/>
+    <path fill="#a5571a" d="M554 364h12l-6 -12z"/>
+    <g font-size="15.5" font-weight="bold">
+      <text text-anchor="middle" x="351" y="265" fill="#225885">USART3</text>
+      <text text-anchor="middle" x="351" y="298" fill="#225885">Targets</text>
+      <text text-anchor="middle" x="351" y="346" fill="#12715b">ACKs + data</text>
+      <text text-anchor="middle" x="768" y="164" fill="#12715b">I²C1</text>
+      <text text-anchor="middle" x="768" y="197" fill="#12715b">Accel + gyro</text>
+      <text text-anchor="middle" x="768" y="265" fill="#225885">USART1</text>
+      <text text-anchor="middle" x="768" y="298" fill="#225885">Setpoints</text>
+      <text text-anchor="middle" x="768" y="346" fill="#12715b">Joint angles</text>
+    </g>
+    <text text-anchor="middle" x="560" y="549" font-size="16" fill="#264659">Both serial links use 115200 baud, 8N1. The Pi link uses CRC-16 and the motor bus uses XOR.</text>
+  </g>
+</svg>

@@ -1,77 +1,83 @@
-# 两条 UART 链路
+# Two serial links
 
-两条串口均为 115200、8N1。Pi 只连接 MCU。禁止把 Pi 的 USB 串口和 MCU 同时接成电机主站。
+Both ports use 115200 baud, 8N1. The Pi communicates only with the STM32. The STM32 is the sole master of the motor bus. The framing, endianness and checksums differ.
 
-## Pi ↔ STM32 协议 v1
+## Raspberry Pi ↔ STM32
 
-实现见 [Python](../vision/wire.py)、[C 编解码器](../firmware/core/wire.c) 和 [MCU 会话](../firmware/core/gimbal.c)。[固定向量](vectors.json) 按字节存储，用 `python -B -m unittest tests.test_link.Frames` 比较。七种类型分别独立组包，两个实现都要与固定值一致。
+The [Python codec](../vision/wire.py) and [C codec](../firmware/core/wire.c) share the following version 1 frame. Multi-byte values are little-endian. The largest frame is 124 bytes.
 
-| 偏移 | 长度 | 含义 |
+| Offset | Bytes | Field |
 |---:|---:|---|
-| 0 | 2 | 魔数 A5 5A |
-| 2 | 1 | 版本 01 |
-| 3 | 1 | 类型 01–07 |
-| 4 | 2 | 负载字节数 N，最大 110，必须精确符合该类型 |
-| 6 | 2 | 发送端单向序号，所有类型共享，按 2¹⁶ 回绕 |
-| 8 | 4 | 发送端本地单调时间毫秒，按 2³² 回绕 |
-| 12 | N | 紧密排列的负载 |
-| 12+N | 2 | CRC-16/CCITT-FALSE，按小端写入 |
+| 0 | 2 | Sync `A5 5A` |
+| 2 | 1 | Version `01` |
+| 3 | 1 | Kind 1–7 |
+| 4 | 2 | Payload length N, exact for the kind |
+| 6 | 2 | Transmitter sequence number, wrapping at 2¹⁶ |
+| 8 | 4 | Transmitter monotonic milliseconds, wrapping at 2³² |
+| 12 | N | Packed payload |
+| 12 + N | 2 | CRC-16/CCITT-FALSE, low byte first |
 
-多字节数均为小端。CRC 初值 FFFF、多项式 1021、不反射、无末次异或，覆盖偏移 2 至 11+N，含版本至末尾负载。最大整帧 124 字节。格式用 Python struct 的 `<` 表示，B、H、I 为 8、16、32 位无符号，i 为 32 位有符号，f 为 IEEE 754 binary32。
+CRC covers bytes 2 through 11 + N. Use polynomial `0x1021`, initial value `0xFFFF`, no reflection and no final XOR. Struct formats below use Python's `<` prefix. `B`, `H` and `I` denote unsigned 8-, 16- and 32-bit fields. `i` is signed 32-bit and `f` is IEEE 754 binary32.
 
-| 类型 | 流向 | 格式 | 字段 |
+| Kind | Direction | Format | Fields in order |
 |---|---|---|---|
-| 1 HEARTBEAT | Pi → MCU | 空 | Pi 名义每 80 ms 发送 |
-| 2 TARGET | Pi → MCU | IffBH | 帧号、右偏和上仰修正量 °、有效位 0/1、采集至发送年龄 ms |
-| 3 MODE | Pi → MCU | BI | 模式、STOP 应答中的单次会话令牌 |
-| 4 STOP | Pi → MCU | 空 | 立即撤销运动，建立新会话，保留故障 |
-| 5 CLEAR | Pi → MCU | 空 | 仅在故障且失能发送阶段已结束时接受。解除后保持静止 |
-| 6 ACK | MCU → Pi | HBBI | 被应答序号、请求类型、状态、会话令牌 |
-| 7 TELEMETRY | MCU → Pi | BBI6fHHHB12I4fBii | 遥测，详见下表。VCP 仅复制此类数据 |
+| 1 HEARTBEAT | Pi → MCU | Empty | Nominal 80 ms interval |
+| 2 TARGET | Pi → MCU | `IffBH` | Frame ID, yaw right and pitch up in degrees, valid bit, image age in ms |
+| 3 MODE | Pi → MCU | `BI` | Requested state, one-use ticket returned by STOP |
+| 4 STOP | Pi → MCU | Empty | Cancel motion, open a new session and preserve latched faults |
+| 5 CLEAR | Pi → MCU | Empty | Clear a fault after the disable sequence |
+| 6 ACK | MCU → Pi | `HBBI` | Acknowledged sequence and kind, status, session token |
+| 7 TELEMETRY | MCU → Pi | `BBI6fHHHB12I4fBii` | 110 bytes, also mirrored to the debug port when idle |
 
-ACK 状态 0 为接受，1 为内容错误，2 为时序或过期，3 为状态或配置拒绝。ACK 表明 MCU 对请求的处理结果。真实位置由独立编码器回读判断。
+ACK status 0 means accepted, 1 invalid content, 2 a timing or sequence violation, and 3 a state or configuration rejection. The acknowledgement reports MCU processing. Check encoder feedback separately for physical arrival.
 
-### 会话、失效和重同步
+### Session timing
 
-1. 每次打开串口都先 STOP。即使序号回退也接受有效 STOP，截断帧后紧跟的合法 STOP 直接抢占。Pi 必须等待 ACK，使用返回的令牌在 500 ms 内请求一次模式。重复模式包、旧令牌、故障未解除或驱动尚在失能阶段均无法启动。该令牌用于防止误重放，不提供身份认证。
-2. 只接受模 65536 前向差 1–32767 的请求。视觉帧号另按模 2³² 前向半区去重。发送时钟不能倒退，允许毫秒相同。16 位序号和 32 位时间可正常回绕。坏 CRC、非法版本或长度从下一个可能帧头重新尝试。MCU 只收命令，Pi 按请求号关联 ACK，忽略重复和乱序遥测，不以旧包延长有效期。
-3. 接收时用本地时钟登记。比较前后包的两端**间隔**来估计额外排队延迟，逐包容许 1 ms 计时漂移。单次延迟增量或目标总年龄超过 120 ms 即拒绝。该方法无法识别链路上恒定的单程延迟。Pi 另以 ACK 往返时间的一半估计单程时间，包含轮询与排队。绝不直接相减两个设备的时钟值。
-4. 无效目标冻结输出并清零积分。无更新也会在最近有效目标超龄后冻结。目标空缺超过 600 ms 或心跳中断超过 300 ms 进入故障。Pi 遥测超过 240 ms、ACK 超过 200 ms 或会话变更时退出，尝试 STOP。电源或线缆故障可能阻止停机命令送达。
-5. 目标示例 `A5 5A 01 02 0F 00 FF FF 12 34 56 78 01 00 5A A5 00 00 A0 BF 00 00 60 40 01 11 00 F9 9D` 表示 −1.25°、+3.5°，有效，年龄 17 ms。
+1. The [Pi client](../vision/link.py) sends STOP first, waits for ACK and returns the ticket in a MODE request within 500 ms. The ticket limits accidental replay and provides no authentication.
+2. The [controller](../firmware/core/gimbal.c) accepts forward sequence increments of 1–32767 modulo 65536. It separately rejects duplicate and old image IDs in the 32-bit frame space. A valid STOP preempts stale or truncated commands.
+3. The MCU compares elapsed intervals on each endpoint to estimate added queueing delay, allowing at most one millisecond of drift correction per ten seconds. This budget depends on elapsed time, so increasing the packet rate cannot hide a slowly growing queue. It rejects extra delay or total image age above 120 ms. This estimate cannot identify a constant one-way delay. The Pi logs half the round-trip time as an approximation.
+4. Tracking freezes on an invalid observation or after 120 ms without fresh data. The MCU latches a fault after 600 ms without a valid target or 300 ms without a heartbeat. The Pi checks pending ACKs at 200 ms and telemetry age at 240 ms. On failure it attempts STOP.
+5. Invalid lengths, versions and CRCs force a search for the next plausible frame. The controller accepts command kinds only. The Pi matches ACKs to outstanding commands and ignores repeated or old telemetry.
 
-### 遥测负载
+### Telemetry payload
 
-| 偏移 | 格式 | 内容 |
+| Offset | Format | Fields in order |
 |---:|---|---|
-| 0 | BBI | mode、fault、token |
-| 6 | 6f | 相对关节反馈 yaw/pitch、量化前命令 yaw/pitch、相对初始视线 yaw/pitch，均为度 |
-| 30 | HHHB | 较老 IMU 年龄、较老编码器年龄，ms，65535 表示缺失或超量程。当前路点号、阶段 |
-| 37 | 12I | 依次为 IMU 接收、控制周期、双轴位置命令对、Yaw 回读、Pitch 回读、查询超时、最近 IMU 周期抖动 µs、漏样、RCC_CSR、通信错误、双通道偏差 µs、传感器错误 |
-| 85 | 4f | 机体到重力参考系的单位四元数 w,x,y,z，未就绪时不可用 |
-| 101 | B | 位 0 姿态就绪，位 1 局部姿态禁区，位 2 实物参数已开放，位 3 正在使用有效视觉目标 |
-| 102 | ii | 两只驱动返回的原始多圈角，0.1°，先 Yaw 后 Pitch |
+| 0 | `BBI` | Mode, fault, session token |
+| 6 | `6f` | Joint feedback, unquantized commands and relative IMU angles in degrees. Each pair is yaw then pitch. |
+| 30 | `HHHB` | Older IMU age and older encoder age in ms, waypoint index, phase. Age 65535 indicates missing or out-of-range data. |
+| 37 | `12I` | IMU samples, control ticks, command pairs, yaw replies, pitch replies, query timeouts, recent jitter in µs, missed samples, reset flags, link errors, IMU skew in µs, sensor errors |
+| 85 | `4f` | Body-to-gravity quaternion in w, x, y, z order. Observe the ready flag. |
+| 101 | `B` | Bit 0 attitude ready, 1 local singularity, 2 commissioned, 3 tracking |
+| 102 | `ii` | Raw yaw and pitch multi-turn encoder readings in 0.1° units |
 
-相对关节坐标以解锁时测得的位置为零。未配置方向时仅按驱动原符号观察。DRY_RUN 以进入时的缓存建立观察基准，原始多圈字段始终保留。视线 yaw 输出按 ±180° 折返，pitch 在 ±90° 内，位 1 置位时用四元数观察姿态。模式、停机与故障编码见 [控制说明](../docs/control.md)。
+Relative coordinates use the readings at mode entry. IMU yaw wraps at ±180° and pitch stays within ±90°. Use the encoder fields for joint revolutions. See [mode and fault codes](../docs/control.md).
 
-## STM32 ↔ WHEELTEC F32C
+### Byte-level checks
 
-按 WHEELTEC 2026-07-21 单电机手册第 7–13 页、2026-07-18 云台手册和配套 F4 示例核对。旧 Pi 验收程序尝试先配置再使能，本工程采用单电机手册规定的使能、模式、速度、位置顺序。F4 示例提供 1500 ms 上电等待与 2 ms 软件间隔参考。固件按手册留至少 1 ms **实际空闲**，启用前仍需核实实物固件是否保留旧指令、失能行为和实际最小间隔。资料原包未随仓库分发。
+[Fixed vectors](vectors.json) cover every kind. This TARGET requests −1.25° yaw and +3.5° pitch, with a valid detection aged 17 ms.
 
-帧为 `7A ID CMD DATA... BCC 7B`。BCC 逐字节 XOR 帧头至最后的数据，无版本号、长度字段或 CRC。大端数据。电机总线只开放以下操作。
+```text
+A5 5A 01 02 0F 00 FF FF 12 34 56 78 01 00 5A A5 00 00 A0 BF 00 00 60 40 01 11 00 F9 9D
+```
 
-| CMD | DATA | 用途 |
+Run `python -m unittest tests.test_link.Frames` at the repository root to compare both implementations, split frames at every byte, flip individual bits, and decode a nonzero telemetry fixture produced by the C firmware.
+
+## STM32 ↔ F32C
+
+The [encoder and parser](../firmware/core/f32c.c) use `7A ID CMD DATA... BCC 7B`. The BCC is a bytewise XOR from the header through the last data byte. Payload integers are **big-endian**. ID 1 is yaw and ID 2 is pitch.
+
+| Command | Data | Purpose |
 |---|---|---|
-| 0E | 01 | 查询多圈总角度，6 字节 |
-| 06 | 空 | 使能，5 字节 |
-| 00 | 00 03 | 多圈绝对位置直通，7 字节 |
-| 01 | 正 int16 | 位置模式速度，整数 RPM，7 字节 |
-| 02 | int32 | 多圈位置，0.1°，9 字节 |
-| 05 | 空 | 失能，5 字节 |
+| `0E` | `01` | Query total multi-turn angle |
+| `06` | None | Enable |
+| `00` | `00 03` | Multi-turn direct position mode |
+| `01` | Positive 16-bit integer | Speed ceiling in rpm |
+| `02` | Signed 32-bit integer | Multi-turn position in 0.1° units |
+| `05` | None | Disable |
 
-查询向量为 `7A 01 0E 01 74 7B` 和 `7A 02 0E 01 77 7B`。回帧为 `7A ID 01 D3 D2 D1 D0 BCC 7B`，D3 为最高字节。即使数据或校验中出现 7A、7B 仍按固定 9 字节解析，失配后滑动恢复，只有当前在等的 ID 和类型匹配才采信。过期帧无效。驱动协议没有请求序号，无法区分恰好落入下一轮同 ID 窗口的极迟回包，真机需量测周转并核定超时。
+The yaw query is `7A 01 0E 01 74 7B` and pitch is `7A 02 0E 01 77 7B`. Replies are `7A ID 01 D3 D2 D1 D0 BCC 7B`. The parser checks a nine-byte window before looking for another header. A delimiter inside the payload is valid data.
 
-每次提交整帧。启动后只轮询两轴。显式解锁通过后按阶段依次对两轴发送 06、00、01、当前位置 02。运行中先锁存整对命令，依次发两轴的位置，再轮询两次角度。无新命令时可追加查询。查询开始后至合法回应或 5.5 ms 超时期间不插入新帧。超时后也保留空闲。停机撤销排队目标并安排两次 05，已进入 UART 的字节不能撤回。驱动无已核实的写入回执，失能需要实物确认。无地址修改、保存、回零或恢复出厂接口。
+[The bus scheduler](../firmware/core/bus.c) waits 1.5 s after startup. It permits one outstanding query with a 5.5 ms deadline and a minimum 1 ms quiet interval after transmission or reception, including malformed replies. A valid response must match the pending ID. This protocol lacks sequence numbers, so an extremely late reply can land in a later window for the same ID.
 
-### 边界行为
-
-MCU 在收包分发和控制周期两处检查心跳与目标期限，避免迟到包抢在下一次控制周期前刷新时间。合法 STOP 仍可抢占。Pi 在消费队列前检查原有期限，对已启用会话的 ACK 还须核对会话令牌。电机线上任何收到的字节都重新计算至少 1 ms 的空闲期，错帧、半帧与迟到帧均不提供有效角度。
+After a commissioned mode starts, the scheduler stages enable, mode, speed and present-position commands for both axes. It then transmits paired setpoints and polls the encoders. STOP discards pending commands and schedules both disables if the bus was active. Bytes already on the wire cannot be recalled. Verify disable behavior independently on the installed drive revision.

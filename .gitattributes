@@ -1,4 +1,8 @@
 * text=auto eol=lf
 *.ps1 text eol=crlf
 *.png binary
+*.gif binary
 *.jpg binary
+# Preserve the exact upstream bytes checked by firmware/deps.sha256.
+firmware/vendor/** -text
+examples/bench-steps.csv -text

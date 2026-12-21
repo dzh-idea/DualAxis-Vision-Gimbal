@@ -1,0 +1,64 @@
+name: Host simulation and Cortex-M4F build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  optical-loop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install camera and serial packages
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Compile the C core and exercise the Pi link on a PTY
+        run: |
+          python verify.py
+          python -m tests.pty_link
+      - name: Run the optical, scan, disturbance and endurance models
+        run: |
+          python -m tools.experiments all
+          python -m tools.bench
+          python -m tools.imu_replay --demo --out runs/imu
+          python -m tools.imu_replay --input runs/imu/input.csv --out runs/replay
+          cmp runs/imu/attitude.csv runs/replay/attitude.csv
+
+  arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the Ubuntu cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Link and inspect the non-commissioned firmware
+        run: python firmware/build.py

@@ -112,6 +112,34 @@ void rig_advance(Rig *r, unsigned ms, double base)
     }
 }
 
+/* Start before the first sample. No virtual motor, UART or ticks are
+   advanced in this path. The input is specific force and angular rate in
+   the body frame, after conversion from the BMI088 register units. */
+Rig *rig_sensor_create(uint32_t start_us)
+{
+    Rig *r=calloc(1,sizeof *r);
+    if (!r) return NULL;
+    gimbal_init(&r->g,&simulation,start_us,0);
+    r->g.cfg.commissioned=false;
+    return r;
+}
+
+int rig_sensor_step(Rig *r, uint32_t now_us, uint32_t gyro_us, uint32_t accel_us,
+                    const float values[6], double observation[9])
+{
+    Gimbal *g=&r->g;
+    uint32_t errors=g->sensor_errors;
+    gimbal_clock(g,now_us);
+    gimbal_sensor(g,values,values+3,gyro_us,accel_us);
+    const Fusion *f=&g->imu;
+    observation[0]=f->yaw;
+    observation[1]=f->pitch;
+    memcpy(observation+2,f->bias,sizeof f->bias);
+    memcpy(observation+5,f->q,sizeof f->q);
+    if (g->sensor_errors!=errors) return -1;
+    return f->ready ? (f->singular ? 2 : 1) : 0;
+}
+
 Rig *rig_create(void)
 {
     Rig *r=calloc(1,sizeof *r);
@@ -124,6 +152,32 @@ Rig *rig_create(void)
 
 void rig_free(Rig *r) { free(r); }
 void rig_faults(Rig *r, int flags) { r->flags=flags; }
+
+/* A packed telemetry fixture with distinct values in consecutive fields.
+ * The board serializer supplies the offsets, signs, flag bits and CRC. */
+size_t rig_fixture(uint8_t *out)
+{
+    Gimbal g;
+    gimbal_init(&g,&simulation,1000000u,0x80000001u);
+    g.mode=FAULT;
+    g.fault=BAD_TARGET;
+    g.token=0x87654321u;
+    g.ms=123456;
+    g.bus.seen[0]=g.bus.seen[1]=g.imu.ready=true;
+    g.bus.feedback[0]=-1275; g.bus.feedback[1]=4925;
+    g.outer.position_deg[0]=-122.125; g.outer.position_deg[1]=-487.75;
+    g.imu.yaw=390; g.imu.pitch=-6.5;
+    g.oldest_us=993000; g.bus.stamp[0]=988000; g.bus.stamp[1]=981000;
+    g.plan.point=416; g.plan.phase=6;
+    g.imu.count=11; g.controls=12; g.bus.pairs=13;
+    g.bus.count[0]=14; g.bus.count[1]=15;
+    g.bus.timeouts=16; g.jitter_us=17; g.missed=18;
+    g.io_errors=5; g.pi.errors=15; g.skew_us=21; g.sensor_errors=22;
+    g.imu.q[0]=.75; g.imu.q[1]=-.5; g.imu.q[2]=.25; g.imu.q[3]=-.125;
+    Packet t;
+    gimbal_telemetry(&g,&t);
+    return wire_write(&t,out);
+}
 
 size_t rig_rx(Rig *r, const uint8_t *data, size_t n, uint8_t *out)
 {

@@ -73,11 +73,18 @@ static void limits(void)
 {
     Gimbal g;
     Settings cfg=simulation;
-    synced(&g,&hardware);
-    assert(attempt(&g,HOLD)==3 && !g.bus.enabled);
+    const Mode motion_modes[]={HOLD,TRACK,SCAN,ENDURANCE,ROTATE};
+    assert(!hardware.commissioned);
+    for (unsigned i=0;i<sizeof motion_modes/sizeof motion_modes[0];++i) {
+        synced(&g,&hardware);
+        assert(attempt(&g,motion_modes[i])==3);
+        assert(g.mode==DISARMED && !g.bus.enabled && !g.bus.dirty && !g.bus.stopping);
+    }
     Packet tel;
     gimbal_telemetry(&g,&tel);
     assert(getf(tel.payload+6)==891.f);
+    synced(&g,&hardware);
+    assert(attempt(&g,DRY_RUN)==0 && g.mode==DRY_RUN && !g.bus.enabled);
     cfg.sign[1]=0;
     synced(&g,&cfg);
     assert(attempt(&g,TRACK)==3);
@@ -168,8 +175,95 @@ static void bus_quiet_time(void)
     assert(count == 2 && b.awaiting == 2);
 }
 
+static bool capture_position(void *context, const uint8_t *p, size_t n)
+{
+    int *attempts=context;
+    assert(n==9 && p[2]==2);
+    if (++*attempts==1) return false; /* full TX queue */
+    if (*attempts==2) assert(p[1]==1 && p[6]==12);
+    if (*attempts==3) assert(p[1]==2 && p[6]==22);
+    return true;
+}
+
+static void queue_backpressure(void)
+{
+    MotorBus b={.enabled=true, .online=true, .ready=true, .snapshot={10,20}};
+    int calls=0;
+    bus_command(&b,(int32_t[2]){11,21});
+    bus_service(&b,2000,true,capture_position,&calls);
+    assert(b.snapshot[0]==10 && b.snapshot[1]==20 && b.dirty && b.slot==0);
+    bus_command(&b,(int32_t[2]){12,22});
+    bus_service(&b,2500,true,capture_position,&calls);
+    assert(b.slot==1 && !b.dirty);
+    bus_command(&b,(int32_t[2]){13,23});
+    bus_service(&b,3500,true,capture_position,&calls);
+    bus_service(&b,4500,true,capture_position,&calls);
+    assert(calls==3 && b.pairs==1 && b.dirty && b.pending[1]==23);
+}
+
+static void sensor_interlock(void)
+{
+    const float acc[]={0,0,-1}, gyro[]={0,0,0};
+    Gimbal g;
+    synced(&g,&simulation);
+    gimbal_clock(&g,5000);
+    gimbal_sensor(&g,acc,gyro,5000,1999);
+    assert(!g.imu.ready && g.sensor_errors==1 && attempt(&g,HOLD)==3);
+    for (unsigned i=1;i<=399;i++) {
+        gimbal_clock(&g,5000+5000*i);
+        gimbal_sensor(&g,acc,gyro,g.us,g.us);
+    }
+    assert(!g.imu.ready && g.imu.steady==399);
+    gimbal_sensor(&g,acc,gyro,g.us,g.us);
+    assert(g.imu.steady==0 && g.sensor_errors==2);
+    for (unsigned i=0;i<400;i++) {
+        gimbal_clock(&g,g.us+5000);
+        gimbal_sensor(&g,acc,gyro,g.us,g.us);
+        assert(g.imu.ready==(i==399));
+    }
+    synced(&g,&simulation);
+    assert(attempt(&g,HOLD)==0);
+    gimbal_clock(&g,5000);
+    gimbal_sensor(&g,acc,gyro,0,5000);
+    assert(!g.imu.ready && g.fault==SENSOR && !g.bus.enabled);
+}
+
+static void queued_heartbeats(void)
+{
+    Gimbal g;
+    synced(&g,&simulation);
+    assert(attempt(&g,DRY_RUN)==0);
+    Packet hb={.kind=HEARTBEAT,.ms=1};
+    for (unsigned i=1;i<=121;i++) {
+        /* A slow consumer accumulates 1 ms of latency per packet. */
+        gimbal_clock(&g,i*21000);
+        hb.ms+=20;
+        hb.seq++;
+        assert(request(&g,&hb)==(i>120 ? 2u : 0u));
+    }
+    assert(g.last_beat==2520);
+    gimbal_clock(&g,2821000);
+    gimbal_tick(&g);
+    assert(g.fault==LINK_TIMEOUT);
+
+    /* A 100 ppm clock offset stays bounded over 21 virtual minutes. */
+    synced(&g,&simulation);
+    assert(attempt(&g,DRY_RUN)==0);
+    hb=(Packet){.kind=HEARTBEAT,.ms=1};
+    for (unsigned i=1;i<=12600;i++) {
+        gimbal_clock(&g,i*100000);
+        hb.ms+=i%100==0 ? 99 : 100;
+        ++hb.seq;
+        assert(!request(&g,&hb));
+    }
+    assert(g.ms-g.local_ms<=1);
+}
+
 int main(void)
 {
+    queue_backpressure();
+    sensor_interlock();
+    queued_heartbeats();
     bus_quiet_time();
     sensor_tests();
     limits();

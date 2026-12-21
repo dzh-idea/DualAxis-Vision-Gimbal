@@ -186,6 +186,20 @@ class Experiments(unittest.TestCase):
             with self.assertRaises(ValueError):
                 experiments.run("vision", out, src, "hardware")
 
+    def test_detached_csv_retains_offline_identity(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            src = out / "vision.csv"
+            rows = [dict(frame(1), source="synthetic"), dict(frame(2), source="synthetic")]
+            with src.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+            self.assertEqual(experiments.run("vision", out, src)["input_source"], "synthetic")
+            for tag in ("hardware", "historical"):
+                with self.assertRaises(ValueError):
+                    experiments.run("vision", out, src, tag)
+
     def test_firmware_tracking_with_occlusion(self):
         rows = list(experiments.simulate("vision"))
         report, curves, _ = metrics.vision(rows)

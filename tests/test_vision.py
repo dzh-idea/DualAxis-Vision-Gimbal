@@ -78,6 +78,21 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Camera.load(Path(__file__).resolve().parents[1] / "config/camera.example.json")
 
+    def test_invalid_calibration_does_not_open_devices(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "intrinsics.json"
+            for obj in (None, [], {"source": "calibrated"},
+                        {"source": "calibrated", "width": 640, "height": 480,
+                         "K": {"invalid": 1}, "distortion": [0] * 4}):
+                path.write_text(json.dumps(obj), encoding="utf-8")
+                args = parse(["--source", "camera", "--mode", "track", "--arm",
+                              "--port", "fake", "--calibration", str(path)])
+                with patch("vision.__main__.open_port") as port, patch("vision.capture.camera") as cap:
+                    with self.assertRaises(ValueError):
+                        run(args)
+                    cap.assert_not_called()
+                    port.assert_not_called()
+
     def test_intrinsics_and_distortion(self):
         K = np.array([[500., 0, 320], [0, 510, 240], [0, 0, 1]])
         D = np.array([.1, 0, 0, 0, 0])
@@ -365,6 +380,7 @@ class CliTests(unittest.TestCase):
                 with (folder / "vision.csv").open(newline="") as f:
                     rows = list(csv.DictReader(f))
                 self.assertEqual(len(rows), 15)
+                self.assertTrue(all(row["source"] == label for row in rows))
                 self.assertEqual(rows[0]["valid"], "1" if label == "synthetic" else "0")
                 self.assertTrue(float(rows[-1]["media_s"]) > float(rows[0]["media_s"]))
                 self.assertFalse((folder / "telemetry.csv").exists())

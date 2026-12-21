@@ -6,6 +6,23 @@ else:
 
 
 class ProfileTests(unittest.TestCase):
+    def test_unrepresentable_and_boolean_parameters(self):
+        for t in (1e-200, 1e200, 10**500, True):
+            with self.assertRaises(ValueError):
+                requirements((1, t, 1))
+        for hz in (True, 10**400):
+            with self.assertRaises(ValueError):
+                next(scan((1, 1, 1), hz))
+        with self.assertRaises(ValueError):
+            min_times((1e-320, 2), (1, 1))
+
+    def test_endurance_timestamps_remain_distinct_and_finite(self):
+        pts = list(endurance(4, 1e308))
+        self.assertEqual(pts[-1].time_s, 1e308)
+        self.assertTrue(all(a.time_s < b.time_s for a, b in zip(pts, pts[1:])))
+        with self.assertRaises(ValueError):
+            list(endurance(4, 5e-324))
+
     def test_two_directed_rows(self):
         data = list(scan())
         self.assertEqual(len(data), 711)
@@ -34,6 +51,17 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(all(b.time_s > a.time_s for a, b in zip(pts, pts[1:])))
         self.assertEqual(set((p.yaw_deg, p.pitch_deg) for p in pts),
                          {(-30, 10), (30, 10), (30, -10), (-30, -10)})
+
+    def test_endurance_corner_orders(self):
+        lower = list(endurance())
+        upper = list(endurance(upper_first=True))
+        self.assertEqual([p[1:3] for p in upper[:4]],
+                         [(-30, 10), (30, 10), (30, -10), (-30, -10)])
+        self.assertEqual([(p.time_s, p.yaw_deg, -p.pitch_deg) for p in upper],
+                         [p[:3] for p in lower])
+        for bad in (2.5, True, 1, 2**53 + 1):
+            with self.assertRaises(ValueError):
+                next(endurance(bad))
 
 
 if __name__ == "__main__":

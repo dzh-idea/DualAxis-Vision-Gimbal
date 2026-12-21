@@ -15,7 +15,7 @@ class Frames(unittest.TestCase):
         vectors = json.loads((ROOT/"protocol/vectors.json").read_text())
         exe = ROOT/"build"/("vectors.exe" if os.name == "nt" else "vectors")
         compile_c(exe, ["tests/vectors.c", "firmware/core/wire.c"])
-        actual = subprocess.check_output([str(exe)], text=True).splitlines()
+        actual = subprocess.check_output([str(exe)], text=True, timeout=20).splitlines()
         self.assertEqual(actual, [v["frame"] for v in vectors])
         for v in vectors:
             b = wire.encode(v["kind"], v["seq"], v["time_ms"], bytes.fromhex(v["payload"]))
@@ -24,6 +24,35 @@ class Frames(unittest.TestCase):
                 parser = wire.Parser()
                 packet, = parser.feed(b[:i]) + parser.feed(b[i:])
                 self.assertEqual(packet.payload.hex(), v["payload"])
+
+    def test_nonzero_firmware_telemetry(self):
+        with Rig() as r:
+            n = r.lib.rig_fixture(r.buf)
+            self.assertEqual(n, 124)
+            frame, = wire.Parser().feed(r.buf.raw[:n])
+            self.assertEqual(frame.kind, wire.Kind.TELEMETRY)
+            self.assertEqual(wire.decode(frame), dict(
+                time_ms=123456, mode=Mode.FAULT, fault=11, token=0x87654321,
+                yaw_deg=-127.5, pitch_deg=-492.5, cmd_yaw_deg=-122.125, cmd_pitch_deg=-487.75,
+                imu_yaw_deg=30, imu_pitch_deg=-6.5, imu_age_ms=7, feedback_age_ms=19,
+                point=416, phase=6, imu_count=11, control_count=12, pair_count=13,
+                yaw_count=14, pitch_count=15, timeouts=16, jitter_us=17, missed=18,
+                reset_flags=0x80000001, link_errors=20, skew_us=21, sensor_errors=22,
+                qw=.75, qx=-.5, qy=.25, qz=-.125, flags=5, raw_yaw_tenths=-1275,
+                raw_pitch_tenths=4925))
+
+    def test_single_bit_corruption(self):
+        vectors = json.loads((ROOT/"protocol/vectors.json").read_text())
+        with Rig() as r:
+            for v in vectors:
+                data = bytes.fromhex(v["frame"])
+                for bit in range(8 * len(data)):
+                    damaged = bytearray(data)
+                    damaged[bit // 8] ^= 1 << (bit % 8)
+                    self.assertFalse(wire.Parser().feed(damaged))
+                    if v["kind"] < wire.Kind.ACK:
+                        self.assertFalse(r.feed(bytes(damaged)))
+            self.assertEqual(r.send(r.tx.stop())["status"], 0)
 
     def test_corruption_resync(self):
         with Rig() as r:

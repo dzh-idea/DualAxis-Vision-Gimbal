@@ -11,9 +11,13 @@ def library():
     lib = c.CDLL(str(shared()))
     ptr = c.c_void_p
     for name, args, result in [
+        ("sensor_create", [c.c_uint32], ptr),
+        ("sensor_step", [ptr, c.c_uint32, c.c_uint32, c.c_uint32,
+                         c.POINTER(c.c_float), c.POINTER(c.c_double)], c.c_int),
         ("create", [], ptr), ("free", [ptr], None),
         ("advance", [ptr, c.c_uint, c.c_double], None),
         ("faults", [ptr, c.c_int], None),
+        ("fixture", [ptr], c.c_size_t),
         ("rx", [ptr, c.c_char_p, c.c_size_t, ptr], c.c_size_t),
         ("read", [ptr, ptr, ptr], c.c_size_t)
     ]:

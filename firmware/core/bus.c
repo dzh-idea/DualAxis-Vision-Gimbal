@@ -92,10 +92,15 @@ void bus_service(MotorBus *b, uint32_t us, bool idle, BusSend send, void *ctx)
         if (!send(ctx,p,n)) return;
         if (++b->stage==8) b->ready=true;
     } else if (b->ready && (b->slot==1 || (b->slot==0 && b->dirty))) {
-        if (b->slot==0) memcpy(b->snapshot,b->pending,sizeof b->snapshot);
-        n=f32c_position(b->slot+1,b->snapshot[b->slot],p,sizeof p);
+        /* A full TX queue must not advance the slew reference. Once yaw
+           is accepted, latch its matching pitch through any retries. */
+        int32_t position=b->slot==0 ? b->pending[0] : b->snapshot[1];
+        n=f32c_position(b->slot+1,position,p,sizeof p);
         if (!send(ctx,p,n)) return;
-        if (b->slot==0) b->dirty=false;
+        if (b->slot==0) {
+            memcpy(b->snapshot,b->pending,sizeof b->snapshot);
+            b->dirty=false;
+        }
         if (++b->slot==2) ++b->pairs;
     } else {
         uint8_t id=b->query+1;

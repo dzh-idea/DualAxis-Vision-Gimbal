@@ -1,4 +1,4 @@
-# Run from firmware/, after python build.py --fetch --prepare.
+# Run from firmware/ with make, or use python firmware/build.py at repository root.
 # No programmer, reset, debug connection or serial port is used.
 PYTHON ?= python
 TOOL := arm-none-eabi-

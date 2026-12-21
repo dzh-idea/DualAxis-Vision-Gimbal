@@ -20,7 +20,7 @@ def compiler():
 def compile_c(target, sources, extra=()):
     target.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([compiler(), *FLAGS, *extra, *sources, "-lm", "-o", os.path.relpath(target, ROOT)],
-                   cwd=ROOT, check=True)
+                   cwd=ROOT, check=True, timeout=120)
 
 
 def core():

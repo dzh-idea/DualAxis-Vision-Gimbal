@@ -2,6 +2,7 @@
 import math
 import os
 from pathlib import Path
+import threading
 import unittest
 import subprocess
 from tools.build_host import core, compile_c
@@ -9,7 +10,7 @@ from tools.build_host import core, compile_c
 ROOT = Path(__file__).resolve().parent
 
 
-def simulate(exe):
+def simulate(exe, timeout=30):
     import cv2
     import numpy as np
     from vision.tracker import BlobTracker
@@ -23,6 +24,16 @@ def simulate(exe):
     errors = []
     with subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           universal_newlines=True) as sim:
+        # Bound the pipe read too. wait(timeout) covers only process shutdown.
+        expired = threading.Event()
+
+        def stop_plant():
+            if sim.poll() is None:
+                expired.set()
+                sim.kill()
+
+        watchdog = threading.Timer(timeout, stop_plant)
+        watchdog.start()
         try:
             for frame_id in range(150):
                 target = (9, -6) if frame_id < 75 else (-5, 4)
@@ -44,13 +55,20 @@ def simulate(exe):
                     errors.append(None)
                 sim.stdin.write("%d %.8f %.8f\n" % (m.valid, dyaw, dpitch))
                 sim.stdin.flush()
-                yaw, pitch = map(float, sim.stdout.readline().split())
+                reply = sim.stdout.readline()
+                if expired.is_set():
+                    raise TimeoutError("No timely response from the synthetic plant")
+                if not reply:
+                    raise RuntimeError("Synthetic plant ended before the last frame")
+                yaw, pitch = map(float, reply.split())
                 if not (math.isfinite(yaw) and math.isfinite(pitch)):
                     raise RuntimeError("Nonfinite feedback")
             sim.stdin.close()
             if sim.wait(timeout=5):
                 raise RuntimeError("Synthetic plant exited unexpectedly")
         finally:
+            watchdog.cancel()
+            watchdog.join()
             if sim.poll() is None:
                 sim.kill()
     for first, stop in [(0, 65), (75, 150)]:
@@ -79,9 +97,16 @@ def main():
     simulate(str(plant))
     tests = unittest.TestSuite()
     for folder in ("vision", "tools", "tests"):
-        tests.addTests(unittest.TestLoader().discover(folder, top_level_dir=str(ROOT)))
+        modules = sorted((ROOT / folder).glob("test_*.py"))
+        if not modules:
+            raise RuntimeError(f"No tests found under {folder}")
+        for module in modules:
+            suite = unittest.TestLoader().loadTestsFromName(f"{folder}.{module.stem}")
+            if not suite.countTestCases():
+                raise RuntimeError(f"Empty test module: {module.name}")
+            tests.addTests(suite)
     outcome = unittest.TextTestRunner(verbosity=2).run(tests)
-    if outcome.skipped or not outcome.wasSuccessful():
+    if outcome.skipped or outcome.expectedFailures or not outcome.wasSuccessful():
         raise SystemExit(1)
     print(f"PASS: {outcome.testsRun} Python tests, 4 C suites and 1 optical regression; no hardware.")
 

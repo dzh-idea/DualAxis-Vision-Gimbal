@@ -39,9 +39,12 @@ class Camera:
     @classmethod
     def load(cls, path):
         d = json.loads(Path(path).read_text(encoding="utf-8"))
-        if d["source"] != "calibrated":
+        if not isinstance(d, dict) or d.get("source") != "calibrated":
             raise ValueError("Real camera and replay require measured intrinsics")
-        return cls(d["width"], d["height"], d["K"], d["distortion"], d.get("axis_map"))
+        try:
+            return cls(d["width"], d["height"], d["K"], d["distortion"], d.get("axis_map"))
+        except (KeyError, TypeError, OverflowError, np.linalg.LinAlgError) as exc:
+            raise ValueError("Incomplete or invalid camera calibration") from exc
 
     def angles(self, points):
         points = np.asarray(points, dtype=np.float64).reshape(-1, 1, 2)

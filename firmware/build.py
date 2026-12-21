@@ -1,4 +1,4 @@
-"""Fetch pinned headers/startup on request, build offline and verify the ELF."""
+"""Verify the bundled STM32 sources, build offline and check the ARM image."""
 from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -59,7 +59,11 @@ def prepare(cache, fetch):
         digest, name = entry.split()
         repo, tail = name.split("/", 1)
         url = f"https://raw.githubusercontent.com/{REPOS[repo]}/{tail}"
-        src = cache / "deps" / name
+        src = HERE / "vendor" / name
+        if not src.is_file():
+            # A partial checkout can use a previously prepared dependency
+            # cache. A modified vendored source must always fail validation.
+            src = cache / "deps" / name
         ensure(src, url, digest, fetch)
         dst = OUT / "deps" / name
         if src != dst:
@@ -106,7 +110,7 @@ def verify(env):
 def main():
     p = ArgumentParser(description=__doc__)
     p.add_argument("--cache", type=Path, default=HERE / "build/cache")
-    p.add_argument("--fetch", action="store_true", help="download missing LL and CMSIS files")
+    p.add_argument("--fetch", action="store_true", help="recover absent LL and CMSIS files into the cache")
     p.add_argument("--prepare", action="store_true", help="only prepare dependencies")
     p.add_argument("--windows-gcc", action="store_true",
                    help="fetch verified xPack 13.3.1-1.1 into cache on Windows x64")
@@ -147,7 +151,7 @@ def main():
     if not make or not gcc:
         raise SystemExit("Install GNU Make and GNU Arm Embedded GCC, or use --windows-gcc on Windows.")
     subprocess.run([gcc, "--version"], env=env, check=True)
-    subprocess.run([make, "compile", *options], cwd=HERE, env=env, check=True)
+    subprocess.run([make, "compile", *options], cwd=HERE, env=env, check=True, timeout=300)
     verify(env)
 
 

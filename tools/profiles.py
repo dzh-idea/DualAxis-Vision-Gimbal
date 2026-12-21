@@ -13,18 +13,23 @@ class Reference(NamedTuple):
     phase: str
 
 
-# The starter reference contains 7.1 s of motion and no dwell. The integrated
-# plan reserves 100 ms at the end of every leg, outside cubic interpolation.
+# The interpolation-only reference contains 7.1 s of motion. The controller
+# reserves 100 ms at the end of every leg, outside cubic interpolation.
 CORNERS = ((-120, 25), (120, 25), (120, -25), (-120, -25))
 PHASES = ("upper", "transition", "lower")
 DEFAULT_TIMES = (3.1, 0.9, 3.1)
 RUN_TIMES = (2.96, 0.88, 2.96)
-# Historical four-corner sequence from f32c_acceptance_20261027/acceptance.py.
+# The controller starts at the lower left. The alternate offline profile
+# reflects the path vertically, beginning at the upper left.
 ENDURANCE_CORNERS = ((-30, -10), (30, -10), (30, 10), (-30, 10))
 
 
 def _positive(values):
-    if not all(math.isfinite(v) and v > 0 for v in values):
+    try:
+        valid = all(not isinstance(v, bool) and math.isfinite(v) and v > 0 for v in values)
+    except (OverflowError, TypeError) as exc:
+        raise ValueError("Expected positive finite values") from exc
+    if not valid:
         raise ValueError("Expected positive finite values")
 
 
@@ -33,8 +38,12 @@ def requirements(durations=DEFAULT_TIMES):
     if len(durations) != 3:
         raise ValueError("Expected three segment times")
     _positive(durations)
-    return [(axis, 1.5 * distance / t, 6 * distance / t**2)
-            for (axis, distance), t in zip(((0, 240), (1, 50), (0, 240)), durations)]
+    result = []
+    for (axis, distance), t in zip(((0, 240), (1, 50), (0, 240)), durations):
+        speed, accel = 1.5 * distance / t, 6.0 * distance / t / t
+        _positive((speed, accel))
+        result.append((axis, speed, accel))
+    return result
 
 
 def min_times(speed, accel):
@@ -42,12 +51,14 @@ def min_times(speed, accel):
     if len(speed) != 2 or len(accel) != 2:
         raise ValueError("Need two independent axis limits")
     _positive((*speed, *accel))
-    return tuple(max(v / speed[j], math.sqrt(a / accel[j]))
-                 for j, v, a in requirements((1, 1, 1)))
+    result = tuple(max(v / speed[j], math.sqrt(a / accel[j]))
+                   for j, v, a in requirements((1, 1, 1)))
+    _positive(result)
+    return result
 
 
 def directed_corners(signs=(1, 1)):
-    if len(signs) != 2 or any(sign not in (-1, 1) for sign in signs):
+    if len(signs) != 2 or any(isinstance(sign, bool) or sign not in (-1, 1) for sign in signs):
         raise ValueError("Both direction factors must be +1 or -1")
     return tuple((y * signs[0], p * signs[1]) for y, p in CORNERS)
 
@@ -55,8 +66,10 @@ def directed_corners(signs=(1, 1)):
 def scan(durations=DEFAULT_TIMES, hz=100, limits=None, signs=(1, 1)):
     """Generate unwrapped joint targets, preserving both 240-degree sweeps."""
     requirements(durations)
-    if not isinstance(hz, int) or hz <= 0:
+    if type(hz) is not int or hz <= 0:
         raise ValueError("Expected a positive integral sample rate")
+    if hz > 2**53 or sum(durations) * hz > 2**53:
+        raise ValueError("Sample clock exceeds exact floating-point tick range")
     steps = [round(t * hz) for t in durations]
     if any(n < 1 or abs(t * hz - n) > 1e-8 for n, t in zip(steps, durations)):
         raise ValueError("Use segment lengths aligned to the reference clock")
@@ -94,7 +107,9 @@ def scan_budget(durations=RUN_TIMES, speed=(130, 100), accel=(250, 450),
     # Same worst-case rounding allowance as firmware/core/motion.c.
     caps = tuple(min(s, 6*r-10, (d-.1)*100)
                  for s, r, d in zip(speed, rpm, step))
-    shortest = [math.ceil(t*100-1e-9)/100 for t in min_times(caps, accel)]
+    ticks = [t*100 for t in min_times(caps, accel)]
+    _positive(ticks)
+    shortest = [math.ceil(t-1e-9)/100 for t in ticks]
     segments, reasons = [], []
     pre_min = 0
     for i, (axis, d) in enumerate((("yaw", 120), ("pitch", 25))):
@@ -121,14 +136,20 @@ def scan_budget(durations=RUN_TIMES, speed=(130, 100), accel=(250, 450),
                 configured_including_dwell_s=sum(durations)+3*settle_s)
 
 
-def endurance(count=416, duration_s=1200):
-    """Original corner order with substitute handoff times, including point 1."""
+def endurance(count=416, duration_s=1200, *, upper_first=False):
+    """Offline schedule with substitute times and a choice of first corner."""
     _positive((duration_s,))
-    if not isinstance(count, int) or count < 2:
-        raise ValueError("At least two waypoints required")
+    if type(count) is not int or count < 2 or count > 2**53:
+        raise ValueError("Expected an integer waypoint count in [2, 2**53]")
+    previous = -1.0
     for i in range(count):
-        yield Reference(i * duration_s / (count - 1), *ENDURANCE_CORNERS[i % 4],
-                        "substitute_%03d" % (i + 1))
+        time_s = (i / (count - 1)) * duration_s
+        if time_s <= previous:
+            raise ValueError("Waypoint timestamps collapse at this precision")
+        previous = time_s
+        yaw, pitch = ENDURANCE_CORNERS[i % 4]
+        phase = "example" if upper_first else "substitute"
+        yield Reference(time_s, yaw, -pitch if upper_first else pitch, f"{phase}_{i + 1:03d}")
 
 
 def load_schedule(path):
@@ -153,11 +174,15 @@ def load_schedule(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", choices=["scan", "endurance", "budget"])
+    parser.add_argument("--upper-first", action="store_true",
+                        help="Reflect the endurance reference vertically (offline only)")
     parser.add_argument("--durations", type=float, nargs=3, default=RUN_TIMES)
     parser.add_argument("--signs", type=int, nargs=2, choices=(-1, 1), default=(1, 1))
     for field in ("speed", "accel", "rpm", "step", "travel"):
         parser.add_argument("--" + field, type=float, nargs=2, metavar=("YAW", "PITCH"))
     args = parser.parse_args()
+    if args.upper_first and args.profile != "endurance":
+        parser.error("--upper-first applies to endurance only")
     if args.profile != "endurance":
         import json
         try:
@@ -170,5 +195,7 @@ if __name__ == "__main__":
             sys.exit(0 if budget["feasible"] else 2)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(Reference._fields)
-    for ref in (scan(args.durations, signs=args.signs) if args.profile == "scan" else endurance()):
+    refs = (scan(args.durations, signs=args.signs) if args.profile == "scan"
+            else endurance(upper_first=args.upper_first))
+    for ref in refs:
         writer.writerow(("%.6f" % ref.time_s, "%.5f" % ref.yaw_deg, "%.5f" % ref.pitch_deg, ref.phase))

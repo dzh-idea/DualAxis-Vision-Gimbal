@@ -1,53 +1,63 @@
-# 控制、限幅与调试
+# Attitude, joint coordinates and motion limits
 
-## 坐标与估计
+## Two coordinate systems
 
-机体系按前、右、下定义，正偏航向右，正俯仰向上。配置 `mount` 按行把 BMI088 传感器向量变换到机体系。要求正交且行列式为 +1。正放静止时比力约为 [0,0,−1] g。先检查加速度模长、正负方向和陀螺响应，再标定相机光轴。原始驱动正方向由 `sign` 转成工程关节正方向，`motor_per_imu` 在该坐标中用正值。仿真故意反转原始 Pitch 编码器，测试两轴符号。
+The camera body frame points forward, right and down. Positive yaw looks right and positive pitch looks up. The row-major `mount` matrix maps BMI088 vectors into this frame. It must be orthonormal with determinant +1. With a level stationary payload, specific force should be close to [0, 0, −1] g.
 
-[fusion.c](../firmware/core/fusion.c) 在开机静止期间估计 400 个连续有效样本的陀螺零偏。要求加速度模长距 1 g 不超过 0.04 g，角速度模长不超过 1.5°/s。保持底座和相机完全静止，低于阈值的匀速转动仍可能污染零偏。按实际陀螺时间间隔积分归一化四元数。在重力模长误差小于 0.1 g 时，以实测与预测重力方向叉积校正倾斜。线加速度、温漂与安装误差仍会影响结果。六轴 IMU 没有长期绝对偏航基准，使用外部目标或独立方向基准校核漂移。
+Each encoder reports a signed multi-turn angle in 0.1° increments. The STM32 records both initial readings at arming and applies `sign` to the change from each datum. The simulation reverses the pitch encoder deliberately. A full joint revolution returns the camera to its original direction while the encoder retains the turn.
 
-局部稳像只使用解锁时刻的视线参考和陀螺角速率，跨 ±180° 用最短角差。俯仰绝对值 ≥70° 或横滚绝对值 ≥60° 时禁止局部控制，已运行的局部模式进入故障。旋转和扫描使用连续多圈关节坐标。俯仰穿越竖直方向时光轴方位角退化，四元数继续更新，欧拉角不能用于推算关节圈数。旋转模式的一次任务是双轴各走一整圈，完成后保持，重复运行需重新握手。单次允许行程由实物限幅决定。
+[Attitude fusion](../firmware/core/fusion.c) estimates gyro bias from 400 consecutive stationary samples. Acceleration must stay within 0.04 g of 1 g and angular speed within 1.5°/s. A slow continuous rotation can still bias this estimate. The estimator integrates a normalized quaternion using actual gyro intervals. Gravity corrects tilt when the acceleration magnitude is within 0.1 g of 1 g. Absolute yaw remains unobservable with a six-axis IMU and can drift.
 
-## 模式与保护
+## Controller and drive interface
 
-| 编号 | 模式 | 运行条件及输出 |
+[The outer loop](../firmware/core/attitude.c) computes a rate demand in degrees per second for each axis.
+
+```text
+error = shortest angular difference between the target and measured attitude
+rate  = motor_per_imu × (kp × error + integral − kd × measured gyro rate)
+```
+
+The integrator has a fixed bound and stops accumulating when it would push saturation further. Rate change, speed, per-step travel and absolute travel constrain the next position. Both axes must pass validation before either setpoint is committed. The firmware checks the **quantized** step against the last position pair that actually reached the bus scheduler.
+
+In tracking mode a valid image produces a single new attitude target. A missing or expired measurement freezes the current command and clears the integrator and rate state. Local attitude control is inhibited at absolute pitch ≥ 70° or absolute roll ≥ 60°. Multi-turn joint profiles use encoder position through these orientations.
+
+The F32C modules perform the inner motor control. On the [motor bus](../protocol/README.md), two 9-byte position commands and two 6-byte queries with 9-byte replies use 48 bytes per cycle. At 115200 baud and 8N1 this takes about 4.17 ms on the wire. Four 1 ms quiet intervals leave roughly 1.83 ms of a 10 ms period for turnaround, processing and queuing. Measure the actual pair and feedback rates independently of the scheduled control rate.
+
+## States
+
+| ID | State | Behavior |
 |---:|---|---|
-| 0 | DISARMED | 复位、STOP 和成功 CLEAR 后静止。继续只读查询 |
-| 1 | DRY_RUN | 可观察协议与采集，禁止运动输出 |
-| 2 | HOLD | 以当前相机视线为参考，双轴短时姿态保持 |
-| 3 | TRACK | 仅每个新图像更新一次绝对姿态目标，外环追踪该目标 |
-| 4 | SCAN | 有向双层三次曲线。阶段 0 预定位，1 上层，2 换层，3 下层，4 完成 |
-| 5 | ENDURANCE | 预定位后阶段 5 执行独立的 416 点往返，4 完成 |
-| 6 | FAULT | 锁存首次故障，主动撤销目标和请求失能，阶段 6 表示路点超时 |
-| 7 | ROTATE | 独立多圈任务，8 s 内平滑走完一圈，保持到位后进入阶段 4 |
+| 0 | DISARMED | No motion, periodic position queries |
+| 1 | DRY_RUN | Protocol and sensor observations only |
+| 2 | HOLD | Maintain the line of sight at entry |
+| 3 | TRACK | Follow fresh camera corrections |
+| 4 | SCAN | Preposition, upper row, pitch transition, lower row |
+| 5 | ENDURANCE | Preposition and traverse 416 scheduled waypoints |
+| 6 | FAULT | Latch the first failure and request drive disable if active |
+| 7 | ROTATE | Command a single full turn on both axes in 8 s, then hold |
 
-所有运动都需专用串口、显式操作、一次性模式请求、已核定的配置和新鲜的双轴与 IMU 数据。换模式先 STOP，待失能阶段结束后再开始新会话。清故障只返回 DISARMED。主控看门狗和链路停机无法代替独立硬件断能。电机失能可能导致俯仰下落，先落实支撑、限位和人员防护。
+The [motion generator](../firmware/core/motion.c) uses smooth cubic interpolation. Telemetry phase 0 covers setup or prepositioning, 1–3 cover scan legs, 4 signals completion, 5 indicates endurance motion and 6 marks an arrival timeout. The Pi requests STOP when the session closes.
 
-| 故障 | 原因 |
-|---|---|
-| 0 | 正常 |
-| 1 / 2 / 3 | 心跳超时 / IMU 失效或老于 16 ms / 任一编码器失效或老于 40 ms |
-| 4 / 5 / 6 | 控制间隔超过 15 ms / 外环校验失败 / 目标丢失超过 600 ms |
-| 7 / 8 / 9 | 行程、跟随误差或实际单步越限 / 路点超过允许时间 1 s / UART 或 ACK 队列错误 |
-| 10 / 11 / 12 | 局部姿态禁区 / 非有限或越界目标 / 60 ms 内无双轴命令对进展 |
+Motion requires a commissioned board profile, valid mounting and limits, fresh feedback on both axes, a ready IMU and a valid session ticket. The default build rejects all five motion states. STOP clears pending motion. CLEAR releases a fault into DISARMED after the disable sequence. Neither command resumes an earlier target.
 
-## 外环与频率预算
+## Fault codes
 
-[attitude.c](../firmware/core/attitude.c) 以目标减姿态得到 e，计算 `motor_per_imu × (kp × e + I − kd × gyro)`，单位 °/s。I 为限幅的积分贡献。增量继续推向饱和时冻结积分，退出饱和时允许消退。每步依次考虑速度变化率、速度、步长和总行程，硬边界优先。对两轴同时校验后才提交。目标短暂丢失时保持最后一个已算位置并清零积分和速率。固件还将量化后的下一对位置与上次实际提交给 UART 的目标对比较，防止总线拖延合并出大步进。电机自身运行 FOC 及内环。
+| Code | Cause |
+|---:|---|
+| 0 | No fault |
+| 1 | Heartbeat missing for more than 300 ms |
+| 2 | Invalid IMU data or age above 16 ms |
+| 3 | Missing encoder feedback or age above 40 ms |
+| 4 | Control interval above 15 ms |
+| 5 | Invalid controller step |
+| 6 | No valid tracking observation for more than 600 ms |
+| 7 | Travel, following error or actual step outside limits |
+| 8 | Waypoint arrival more than 1 s late |
+| 9 | UART or acknowledgement queue failure |
+| 10 | Local attitude singularity guard |
+| 11 | Invalid or out-of-range target |
+| 12 | No motor command pair progress for more than 60 ms |
 
-| 环节 | 时基和证据 |
-|---|---|
-| 姿态估计 | 新样本目标 200 Hz。用 imu_count 差值计算，遇到异常样本拒绝更新 |
-| 外环 | 计划 100 Hz，独立记录实际间隔，按 control_count 差值计算 |
-| 位置命令 | 位置帧每轴 9 字节，统计完整双轴提交的 pair_count。初始化预载不计入 |
-| 电机反馈 | 每轴查询 6 字节，回应 9 字节。仅接受有效回帧，yaw_count 与 pitch_count 单独计数 |
-| 遥测 | 约 25 Hz，124 字节 × 25 加每秒约 38 个 22 字节 ACK，占 Pi 口约 34%。调试口忙时丢弃副本 |
+The [firmware state machine](../firmware/core/gimbal.c) checks deadlines both when receiving a packet and during the periodic control step. A late heartbeat or target cannot clear an expired interval. See the [board integration guide](board.md) for physical safeguards.
 
-115200 8N1 每字节约 86.81 µs。一次两轴位置和两次带回应查询共 48 字节，净线时约 4.167 ms，加四段至少 1 ms 空闲，合计至少 8.167 ms。每 10 ms 周期剩约 1.833 ms 供两次转向、处理与排队。超过预算时有效命令率和回读率会下降。总线优先保证空闲和查询独占，无新目标时多余时间可用于查询。实机需记录 TC、RX 末字节、IMU 数据就绪及控制周期，测定最坏时延，不能将定时频率当作有效帧率。
-
-## 实物核定与调参顺序
-
-1. 对照 [接线清单](board.md) 复核板号、焊桥、驱动固件、供电、电平和共线接口。逐台确认 ID 与多圈角方向。记录可用行程、滑环、支撑和独立断能方式。验证驱动在使能时是否会执行旧目标。
-2. 保持 [hardware.h](../config/hardware.h) 的锁定状态，检查原始角、传感器年龄、四元数、漂移和误差计数。按 [标定步骤](vision.md) 测定内参、畸变和轴向映射。未测参数不得沿用 [仿真配置](../config/simulation.h)。
-3. 由操作者根据实测填写方向、安装矩阵、两轴增益、RPM、速度、加速度、步长、跟随误差和可用相对行程。先保留小行程和低速度，逐轴验证负反馈。初期积分置零，逐步提高比例并观察跟随误差和振荡，再增阻尼，最后根据剩余静差决定积分上限。两轴及外部停机措施核实后才可由操作者单独开放 commissioned 并重建。
-4. 扫描前按 [预算命令](experiments.md) 输入测得的限制。预定位或任一段超限将拒绝启动。保留起止点和确认条件，按可行时长调整配置并重新审核。不得靠提高未经验证的速度或缩小测试范围得到合格结论。
+If the transmit queue refuses the first axis, the last accepted pair remains the slew reference. After the yaw packet is accepted, the corresponding pitch command stays latched across retries. A newer command waits for the next pair. A skewed or rejected IMU sample clears the arming interlock immediately, even if the next control tick is still pending. See the [system regressions](../tests/test_system.c).

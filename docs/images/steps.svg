@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 528" role="img">
+<title>Early prototype, two-axis setpoint changes and return</title>
+<desc>Each cross is a sampled target and each ring an IMU estimate. No interpolation.</desc>
+<rect width="960" height="528" fill="#f8fafc"/>
+<g font-family="Arial, sans-serif" fill="#142e43">
+<text x="36" y="40" font-size="23" font-weight="bold">Two-axis step and return</text>
+<text x="924" y="39" text-anchor="end" font-size="15" fill="#226052">BENCH  /  OCT 2026</text>
+<text x="36" y="67" font-size="15">10 UART snapshots   ·   7.681 s window   ·   longest gap 1.017 s</text>
+<g font-size="15">
+<path d="M634 56l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="3"/>
+<text x="657" y="67">Setpoint</text>
+<circle cx="761" cy="62" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<text x="778" y="67">IMU estimate</text>
+<text x="36" y="107" font-weight="bold">Yaw (deg)</text>
+<path stroke="#ccd8e0" d="M91 261.00h815"/>
+<text x="73" y="266.00" text-anchor="end">2.5</text>
+<path stroke="#ccd8e0" d="M91 213.67h815"/>
+<text x="73" y="218.67" text-anchor="end">3.0</text>
+<path stroke="#ccd8e0" d="M91 166.33h815"/>
+<text x="73" y="171.33" text-anchor="end">3.5</text>
+<path stroke="#ccd8e0" d="M91 119.00h815"/>
+<text x="73" y="124.00" text-anchor="end">4.0</text>
+<path stroke="#dce5e9" d="M91.00 119v142"/>
+<path stroke="#dce5e9" d="M192.88 119v142"/>
+<path stroke="#dce5e9" d="M294.75 119v142"/>
+<path stroke="#dce5e9" d="M396.62 119v142"/>
+<path stroke="#dce5e9" d="M498.50 119v142"/>
+<path stroke="#dce5e9" d="M600.38 119v142"/>
+<path stroke="#dce5e9" d="M702.25 119v142"/>
+<path stroke="#dce5e9" d="M804.12 119v142"/>
+<path stroke="#dce5e9" d="M906.00 119v142"/>
+<path d="M85.00 226.60l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="91.00" cy="232.60" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M186.88 131.93l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="192.88" cy="166.33" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M289.97 131.93l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="295.97" cy="147.40" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M393.38 131.93l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="399.38" cy="137.93" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M496.98 131.93l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="502.98" cy="137.93" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M528.46 131.93l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="534.46" cy="137.93" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M599.47 226.60l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="605.47" cy="185.27" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M702.57 226.60l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="708.57" cy="232.60" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M805.05 226.60l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="811.05" cy="242.07" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M867.50 226.60l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="873.50" cy="251.53" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<text x="36" y="306" font-weight="bold">Pitch (deg)</text>
+<path stroke="#ccd8e0" d="M91 460.00h815"/>
+<text x="73" y="465.00" text-anchor="end">4.0</text>
+<path stroke="#ccd8e0" d="M91 412.67h815"/>
+<text x="73" y="417.67" text-anchor="end">4.5</text>
+<path stroke="#ccd8e0" d="M91 365.33h815"/>
+<text x="73" y="370.33" text-anchor="end">5.0</text>
+<path stroke="#ccd8e0" d="M91 318.00h815"/>
+<text x="73" y="323.00" text-anchor="end">5.5</text>
+<path stroke="#dce5e9" d="M91.00 318v142"/>
+<text x="91.00" y="486" text-anchor="middle">0</text>
+<path stroke="#dce5e9" d="M192.88 318v142"/>
+<text x="192.88" y="486" text-anchor="middle">1</text>
+<path stroke="#dce5e9" d="M294.75 318v142"/>
+<text x="294.75" y="486" text-anchor="middle">2</text>
+<path stroke="#dce5e9" d="M396.62 318v142"/>
+<text x="396.62" y="486" text-anchor="middle">3</text>
+<path stroke="#dce5e9" d="M498.50 318v142"/>
+<text x="498.50" y="486" text-anchor="middle">4</text>
+<path stroke="#dce5e9" d="M600.38 318v142"/>
+<text x="600.38" y="486" text-anchor="middle">5</text>
+<path stroke="#dce5e9" d="M702.25 318v142"/>
+<text x="702.25" y="486" text-anchor="middle">6</text>
+<path stroke="#dce5e9" d="M804.12 318v142"/>
+<text x="804.12" y="486" text-anchor="middle">7</text>
+<path stroke="#dce5e9" d="M906.00 318v142"/>
+<text x="906.00" y="486" text-anchor="middle">8</text>
+<path d="M85.00 444.53l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="91.00" cy="450.53" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M186.88 349.87l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="192.88" cy="393.73" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M289.97 349.87l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="295.97" cy="355.87" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M393.38 349.87l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="399.38" cy="355.87" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M496.98 349.87l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="502.98" cy="355.87" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M528.46 349.87l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="534.46" cy="355.87" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M599.47 444.53l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="605.47" cy="393.73" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M702.57 444.53l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="708.57" cy="441.07" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M805.05 444.53l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="811.05" cy="450.53" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<path d="M867.50 444.53l12 12m-12 0l12 -12" stroke="#b94816" stroke-width="2.5"/>
+<circle cx="873.50" cy="450.53" r="9" fill="none" stroke="#006c8e" stroke-width="2.5"/>
+<text x="498" y="514" text-anchor="middle">Time since first sample (s)</text>
+</g></g></svg>

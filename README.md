@@ -1,78 +1,92 @@
-# DualAxis Vision Gimbal
+# Dual-Axis Vision Tracking and Inertial Stabilization Gimbal
 
-[中文说明](README.zh-CN.md) · [Protocol](protocol/README.md) · [Test results](docs/validation.md) · [Experiment data](docs/results/summary.json)
+[中文说明](README.zh-CN.md)
 
-A Raspberry Pi 4B tracks a red or green marker. An STM32G474RE combines 200 Hz BMI088 measurements with encoder feedback to steer two WHEELTEC F32C drives at 100 Hz. Slip rings carry wiring across the yaw and pitch joints for continuous rotation.
+I built this gimbal to keep a camera pointed at a target as its base moves. A Raspberry Pi 4B locates a red or green marker in OpenCV. An STM32G474RE combines those observations with a BMI088 IMU and commands two brushless motor drives. The controller can hold a line of sight between camera frames and stop following a stale target.
 
-**Start without hardware.** The simulator runs the same C control and protocol code as the firmware. The [hardware profile](config/hardware.h) keeps motor enable and motion locked. Tracking accuracy and endurance on the physical gimbal remain unverified.
+![Simulated marker loss and recovery with measured pixel error and modeled camera attitude](docs/images/tracking.gif)
 
-![Raw center error over 200 synthetic frames, with a brief occlusion and a target change](docs/results/vision.svg)
+*Closed-loop simulation.* The marker disappears for seven camera frames. After it returns on the opposite side of center, the two axes steer back toward it. The trace covers eight seconds at 25 fps, with an image-plane RMSE of 11.75 px over 193 measured centers. [Inspect the full trace](docs/images/vision.svg).
 
-The marker disappears for seven frames. When it reappears, the camera model has a 74 px error. Over the final ten frames, the error stays below 1.5 px. Each valid image updates the reference once. The faster attitude loop continues between images.
+**Run it without hardware.** The camera demo needs Python 3.10 or newer. With GCC or Clang, you can close the loop through the same C controller compiled for the STM32. The host tests, simulated serial link and ARM build have been checked. The current board configuration blocks motor enable and motion.
 
-## Reproduce the experiments
+## Try the camera pipeline
 
-Use Python 3.10+ and a native C11 compiler such as GCC. Run the commands from the repository root.
+From the repository root, start a fresh environment. On Linux use `python3` for the first command if your system has no `python` command.
 
-```bash
+```sh
 git clone https://github.com/dzh-idea/DualAxis-Vision-Gimbal.git
 cd DualAxis-Vision-Gimbal
-```
-
-**Linux or Raspberry Pi OS**
-
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-sh test.sh
-.venv/bin/python -m tools.experiments all
-```
-
-**Windows PowerShell with MinGW-w64 GCC on PATH**
-
-```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -B verify.py
-.\.venv\Scripts\python.exe -m tools.experiments all
 ```
 
-The test runner checks four native C suites, 57 Python cases and a 150-frame optical regression with a ten-frame occlusion. The separate experiments below write CSV samples, JSON metrics and SVG plots to `runs/experiments/`. Replace `all` with the experiment name to run one case.
-
-| Experiment | Recorded simulation | Measurement |
-|---|---|---|
-| [vision](docs/results/vision.svg) | 11.75 px RMSE at a virtual 25 fps | 193 raw centers in 200 synthetic frames, 0.28 s to reacquire |
-| [scan](docs/results/scan.svg) | 7.10 s programmed, 7.04 s to final feedback confirmation | Two 240° sweeps separated by a 50° pitch change. Prepositioning took another 2.12 s |
-| [yaw](docs/results/yaw.svg) | Peak error fell from 13.50° to 1.04° | Identical 8 s base disturbance with and without attitude feedback |
-| [endurance](docs/results/endurance.svg) | 416/416 waypoints settled in 1,200 virtual seconds | Original waypoint order with substitute timings. No physical thermal test |
-
-For a host-clock run, use `python -m tools.paced` inside the environment. A [recorded 200-frame run](docs/results/paced.json) at a requested 24 fps measured 24.03 fps and 11.72 px RMSE. This measures the synthetic pipeline on a desktop. Camera exposure, Raspberry Pi throughput and physical UART latency require separate measurements.
-
-## Architecture
-
-| Component | Responsibility |
-|---|---|
-| [Pi vision](vision/__main__.py) | Latest-frame camera capture, headless video replay, synthetic scenes, red/green HSV detection, calibration, quality gates and session logging |
-| [MCU application](firmware/main.c) | Dedicated Pi UART, motor UART, ST-LINK telemetry, I²C, interrupt buffers, TIM2 and independent watchdog |
-| [Control core](firmware/core/gimbal.c) | Quaternion fusion of 200 Hz BMI088 samples, local attitude feedback, multi-turn trajectories and latched faults |
-| [F32C bus](firmware/core/bus.c) | Serialized queries, validated feedback, volatile setup and paired position commands |
-| [Simulation](tests/rig.c) | The same portable C control and protocol sources coupled to a rate-limited motor model and synthetic inertial measurements |
-
-## Firmware
-
-Install GNU Make, curl, GNU Arm Embedded GCC and newlib-nano. On Windows x64 the build helper can fetch an isolated, pinned cross-compiler. These commands fetch, build and inspect files without flashing a controller. Choose the command for your toolchain.
+Activate it with `. .venv/bin/activate` on Linux or `.\.venv\Scripts\Activate.ps1` in Windows PowerShell. If PowerShell restricts activation, replace `python` below with `.\.venv\Scripts\python.exe`. Install the dependencies and run the detector.
 
 ```sh
-python firmware/build.py --fetch                 # installed Arm toolchain
-python firmware/build.py --fetch --windows-gcc   # Windows x64 alternative
+python -m pip install -r requirements.txt
+python -m vision --source synthetic --fast --frames 150
 ```
 
-The build verifies 23 pinned LL/CMSIS files including startup assembly and licenses. It produces `firmware/build/arm/gimbal.elf`, `gimbal.map` and `gimbal.bin`, and checks the vector table, entry point and memory boundaries. Rebuild offline with the same cache via `python firmware/build.py`.
+Look for `Processed 150 frames` and a new directory under `runs/`. Inspect `vision.csv` to see the marker disappear for ten frames. This example tests image processing only. To see camera error drive the simulated motors, run
 
-## Bench boundary
+```sh
+python -m tools.experiments vision
+```
 
-The supplied [hardware settings](config/hardware.h) block motor activation. F32C angle queries are read-only. A commissioned system requires a verified board revision, wiring, motor IDs, current-position behavior on enable, axis signs, camera calibration, IMU mounting and conservative per-axis limits. Always provide independent power isolation and support the payload. The six-axis IMU supplies short-term relative yaw only.
+With a native C11 compiler this produces `runs/experiments/vision.csv` using a virtual camera and a simplified motor model. To regenerate the animation, install Pillow 10.1+ and run `python -m tools.tracking_gif runs/experiments/vision.csv runs/tracking.gif`. Choose a new GIF path on each run.
 
-See the [board and dependency notes](docs/board.md), [calibration guide](docs/vision.md), [control modes](docs/control.md) and [experiment definitions](docs/experiments.md). Source acknowledgments are in [NOTICE.md](NOTICE.md).
+## How the loops fit together
 
-This repository is public for review. No open-source license is granted for the original project code.
+![Camera, Raspberry Pi, STM32 attitude loop, BMI088 feedback, safety interlocks and paired F32C motor drives](docs/images/architecture.svg)
+
+The Pi sends one angular correction per accepted frame. The STM32 latches it once, estimates attitude at a nominal 200 Hz and updates the outer loop at 100 Hz. The STM32 sends paired position commands to the F32C drives. Each drive runs its own inner field-oriented control (FOC). Joint feedback keeps multi-turn motion distinct from the camera's viewing direction.
+
+| Start here | What to inspect |
+|---|---|
+| [Vision and calibration](docs/vision.md) | Marker selection, camera intrinsics and axis registration |
+| [Serial protocols](protocol/README.md) | Frame layouts, CRC, XOR and session timing |
+| [Controller](docs/control.md) | Quaternion fusion, axis limits, state transitions and fault handling |
+| [Board integration](docs/board.md) | Pin assignments, startup, linker layout and commissioning checks |
+| [Experiments](docs/experiments.md) | Metrics, CSV replay and the limits of each test |
+
+## Prototype measurements
+
+I designed and assembled the mechanism, routed the slip-ring wiring for continuous rotation on both axes, and integrated the vision, sensing and motor interfaces. These **separate hardware trials** took place during development from August to October 2026.
+
+| Trial | Result |
+|---|---|
+| Visual tracking | 20–25 fps with image-plane RMSE ≤ 15 px |
+| Two-row scan | ±120° yaw and ±25° pitch in 7.1 s |
+| Base yaw disturbance | Line-of-sight error fell from 15° open loop to ≤ 3° with inertial stabilization |
+| Continuous operation | Approximately 20 minutes across 416 waypoints |
+
+<table>
+<tr>
+<td width="24%"><img src="docs/images/prototype-bench.jpg" alt="Early gimbal assembly with controller board and a printed angular scale"></td>
+<td width="76%"><img src="docs/images/steps.svg" alt="Ten recorded yaw and pitch snapshots during a separate one-degree step test"></td>
+</tr>
+</table>
+
+The early assembly photo and the [ten recorded snapshots](examples/bench-steps.csv) document a separate stage of development. The plot shows a 1° change and return on each axis. The readings are too sparse to estimate settling time or verify the performance figures above. The current firmware still needs its own hardware commissioning.
+
+## Reproduce the software checks
+
+With a native C11 compiler on `PATH`, run the following from the activated environment. Windows requires a MinGW-w64 toolchain for these host tests.
+
+```sh
+python verify.py
+python -m tools.experiments all
+python -m tools.bench
+python -m tools.imu_replay --demo --out runs/imu
+python -m tools.imu_replay --input runs/imu/input.csv --out runs/replay
+```
+
+`verify.py` compiles four C suites, runs 70 Python tests and checks an optical feedback loop. The experiment runner saves CSV, JSON and SVG files under `runs/experiments/`. The bench plot uses only the recorded CSV. Linux users can also run `python -m tests.pty_link` to exercise pySerial on a private pseudo-terminal.
+
+The [IMU replay](docs/experiments.md#body-frame-imu-replay) passes 1,000 synthetic samples through the C estimator. The [CI workflow](.github/workflows/offline.yml) covers the host, Linux serial loopback and uncommissioned ARM build.
+
+To rebuild the STM32 firmware, install GNU Make and Arm GNU Toolchain with newlib-nano, then run `python firmware/build.py`. On Windows x64, `python firmware/build.py --windows-gcc` can install the pinned compiler in the local build cache. The build checks the ARM image and interrupt vectors. It has no flashing step.
+
+## Source and terms
+
+The [third-party notices](THIRD_PARTY_NOTICES.md) identify the original embedded dependencies, their licenses and the separate motor firmware. No project-wide license has been granted.

@@ -24,7 +24,7 @@ typedef struct {
     double datum[2];
     uint32_t us, ms, remainder_us, last_control, controls, jitter_us, missed,
              skew_us, sensor_errors, reset_flags, io_errors, token, token_ms,
-             last_beat, last_valid, frame_id, remote_ms, local_ms, last_pair,
+             last_beat, last_valid, frame_id, remote_ms, local_ms, drift_epoch_ms, last_pair,
              pair_us, oldest_us, scheduled_us;
     uint16_t rx_seq, tx_seq;
     bool session, has_frame, valid, tracking, ticket;

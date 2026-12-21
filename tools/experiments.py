@@ -111,28 +111,53 @@ def plot(path, title, result):
     times = [t for curve in result.series.values() for t, y in curve]
     values = [y for curve in result.series.values() for t, y in curve if y is not None]
     x0, x1 = min(times, default=0), max(times, default=1)
-    lo, hi = min([0, *values]), max([0, *values])
-    pad = max(.1, (hi-lo)*.08)
-    lo, hi = lo-pad, hi+pad
-    dx = max(1e-8, x1-x0)
+    def scale(v):
+        unit = 10 ** (math.floor(math.log10(v)) - 1)
+        return math.ceil(v / (5 * unit)) * 5 * unit
+
+    hi = scale(1.02 * max(.1, max(map(abs, values), default=0)))
+    lo = 0 if result.unit == "px" else -hi
+    dx = scale(max(1e-8, x1-x0))
+    s = result.summary
+    if "resolution" in s and s["resolution"]:
+        caption = (f'{s["resolution"][0]} × {s["resolution"][1]} px   ·   '
+                   f'{s["raw_centers"]}/{s["unique_frames"]} detected')
+        if s["fps"] is not None:
+            caption += f'   ·   {s["fps"]:.2f} fps'
+        if s["rmse_px"] is not None:
+            caption += f'   ·   RMSE {s["rmse_px"]:.2f} px'
+    elif "samples_per_trial" in s:
+        caption = (f'{s["samples_per_trial"]} samples per trial   ·   '
+                   f'Peak error {s["open_peak_deg"]:.2f}° open loop, {s["closed_peak_deg"]:.2f}° closed loop')
+    else:
+        caption = f'{s["samples"]} samples   ·   Endpoint tolerance ±{s["endpoint_tol_deg"]}°'
     svg = [
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 410">',
-        '<rect width="940" height="410" fill="#fcfdfd"/>',
-        '<g font-family="Arial,sans-serif" font-size="13" fill="#243449">',
-        f'<text x="30" y="34" font-size="21" font-weight="bold">{escape(title)}</text>',
-        f'<text x="74" y="76">Error ({result.unit})</text>',
-        '<text x="490" y="396" text-anchor="middle">Elapsed time (s)</text>']
-    for j in range(6):
-        x, y = 76+164*j, 338-49*j
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 448" role="img">',
+        f'<title>{escape(title)}</title><desc>{escape(caption)}</desc>',
+        '<rect width="960" height="448" fill="#f8fafc"/>',
+        '<g font-family="Arial,sans-serif" font-size="15" fill="#142e43">',
+        f'<text x="36" y="40" font-size="23" font-weight="bold">{escape(title)}</text>',
+        f'<text x="36" y="67">{escape(caption)}</text>',
+        f'<text x="36" y="105" font-weight="bold">Error ({result.unit})</text>',
+        '<text x="495" y="431" text-anchor="middle">Elapsed time (s)</text>']
+    for j in range(5):
+        x, y = 76+205*j, 374-62*j
         svg.extend([
-            f'<path stroke="#d7dfe4" d="M76 {y}H896 M{x} 93V338"/>',
-            f'<text x="65" y="{y+4}" text-anchor="end">{lo+(hi-lo)*j/5:.3g}</text>',
-            f'<text x="{x}" y="362" text-anchor="middle">{dx*j/5:.4g}</text>'])
+            f'<path stroke="#ccd8e0" d="M76 {y}H896 M{x} 126V374"/>',
+            f'<text x="62" y="{y+5}" text-anchor="end">{lo+(hi-lo)*j/4:.3g}</text>',
+            f'<text x="{x}" y="401" text-anchor="middle">{dx*j/4:.4g}</text>'])
     for j, (label, curve) in enumerate(result.series.items()):
-        color = ("#005a8e", "#c14c10")[j]
+        color = ("#006c8e", "#b94816")[j]
         x = 370+265*j
-        svg.append(f'<path stroke="{color}" stroke-width="3" d="M{x} 59h28"/>')
-        svg.append(f'<text x="{x+36}" y="64">{escape(label)}</text>')
+        svg.append(f'<path stroke="{color}" stroke-width="3" d="M{x} 100h28"/>')
+        svg.append(f'<text x="{x+36}" y="105">{escape(label)}</text>')
+        if result.unit == "px" and any(y is None for _, y in curve):
+            svg.append('<rect x="635" y="91" width="25" height="15" fill="#f7dca9"/>')
+            svg.append('<text x="672" y="105">No detection</text>')
+            for (t, y), (next_t, _) in zip(curve, curve[1:]):
+                if y is None:
+                    svg.append(f'<rect x="{76+820*(t-x0)/dx:.2f}" y="126" '
+                               f'width="{820*(next_t-t)/dx:.2f}" height="248" fill="#f7dca9"/>')
         parts = []
         stride = max(1, len(curve)//1650)
         pen = "M"
@@ -144,13 +169,13 @@ def plot(path, title, result):
                 if y is None:
                     pen = "M"
                     continue
-                parts.append(f"{pen}{76+820*(t-x0)/dx:.2f},{338-245*(y-lo)/(hi-lo):.2f}")
+                parts.append(f"{pen}{76+820*(t-x0)/dx:.2f},{374-248*(y-lo)/(hi-lo):.2f}")
                 pen = "L"
-        svg.append(f'<path fill="none" stroke="{color}" stroke-width="1.7" d="{" ".join(parts)}"/>')
+        svg.append(f'<path fill="none" stroke="{color}" stroke-width="2.3" d="{" ".join(parts)}"/>')
     if not values:
         svg.append('<text x="450" y="200">No measurements</text>')
     svg.append('</g></svg>')
-    path.write_text("\n".join(svg), encoding="utf-8")
+    path.write_text("\n".join(svg) + "\n", encoding="utf-8", newline="\n")
 
 
 def analyze(name, rows, signs=(1, 1), schedule=None):
@@ -183,18 +208,19 @@ def run(name, out, source=None, origin=None, signs=(1, 1), schedule=None):
     else:
         rows = read_rows(source)
         session = source.with_name("session.json")
-        if any(row.get("origin") == "simulation" for row in rows):
-            input_source = "simulation"
-        elif session.is_file():
+        sources = {str(row.get(key, "")).strip().lower() for row in rows
+                   for key in ("source", "origin") if row.get(key)}
+        if session.is_file():
             info = json.loads(session.read_text(encoding="utf-8-sig"))
             if isinstance(info, dict):
-                input_source = info.get("source")
+                if info.get("source"):
+                    sources.add(str(info["source"]).strip().lower())
                 session_mode = info.get("mode")
+        if sources:
+            input_source = ", ".join(sorted(sources))
         offline = {"simulation", "synthetic", "video", "replay", "host simulation"}
-        if origin == "hardware" and (input_source in offline or any(
-                str(row.get(k, "")).strip().lower() in offline
-                for row in rows for k in ("source", "origin"))):
-            raise ValueError("Cannot mark simulated or replayed data as live hardware")
+        if origin in ("hardware", "historical") and sources & offline:
+            raise ValueError("Offline input cannot be labeled as hardware or historical measurements")
     result = analyze(name, rows, signs, schedule)
     report = dict(experiment=name, origin=origin or "replay",
                   clock="virtual" if source is None or input_source == "simulation" else "input log",
@@ -216,7 +242,9 @@ def run(name, out, source=None, origin=None, signs=(1, 1), schedule=None):
             report["initial_errors_px"] = [e[0], e[100]]
             report["last_10_max_px"] = [
                 max(group) if None not in group else None for group in (e[83:93], e[-10:])]
-    plot(out / (name+".svg"), name.title() + "  /  " + report["origin"], result)
+    titles = {"vision": "Visual tracking", "scan": "Scan following error",
+              "yaw": "Line-of-sight stabilization", "endurance": "Endurance following error"}
+    plot(out / (name+".svg"), titles[name] + "  /  " + report["origin"], result)
     save_json(out / (name+".json"), report)
     return report
 
