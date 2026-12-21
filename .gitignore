@@ -1,0 +1,45 @@
+# Compiled output / isolated tool caches
+build/
+dist/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.o
+*.d
+*.so
+*.dll
+*.exe
+*.elf
+*.bin
+*.hex
+*.map
+*.zip
+.pytest_cache/
+.mypy_cache/
+.coverage
+# Local commissioning, images and experiment traces
+*.local.*
+*.log
+.env*
+runs/
+calib/
+recordings/
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.h264
+*.bag
+*.npy
+*.npz
+*.pem
+*.key
+# Editors / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.settings/
+*.swp

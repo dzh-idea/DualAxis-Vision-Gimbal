@@ -1,0 +1,8 @@
+{
+  "source": "uncalibrated",
+  "width": 640,
+  "height": 480,
+  "K": null,
+  "distortion": null,
+  "axis_map": null
+}

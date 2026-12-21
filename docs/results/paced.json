@@ -1,0 +1,31 @@
+{
+  "experiment": "vision",
+  "origin": "host simulation",
+  "clock": "host monotonic",
+  "requested_fps": 24,
+  "host_run_s": 8.294796799993492,
+  "resolution": [
+    640,
+    480
+  ],
+  "unique_frames": 200,
+  "duplicates": 0,
+  "missing_frame_ids": 0,
+  "processed_span_s": 8.28255609999178,
+  "fps": 24.026399289972513,
+  "raw_centers": 193,
+  "rmse_px": 11.719077931508384,
+  "valid_frames": 193,
+  "valid_fraction": 0.965,
+  "loss_fraction": 0.03500000000000003,
+  "reacquisition_s": [
+    0.29123129999788944
+  ],
+  "ends_lost": false,
+  "mean_latency_ms": 3.133433500188403,
+  "p95_latency_ms": 4.7048999986145645,
+  "max_latency_ms": 12.004899996099994,
+  "meets_target": true,
+  "max_schedule_lateness_ms": 0.9723333205329254,
+  "mean_capture_to_mock_ack_ms": 3.224130999369663
+}

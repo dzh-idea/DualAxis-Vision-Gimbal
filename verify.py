@@ -1,0 +1,90 @@
+"""Host checks and a closed-loop optical simulation. Never opens a device."""
+import math
+import os
+from pathlib import Path
+import unittest
+import subprocess
+from tools.build_host import core, compile_c
+
+ROOT = Path(__file__).resolve().parent
+
+
+def simulate(exe):
+    import cv2
+    import numpy as np
+    from vision.tracker import BlobTracker
+
+    # A stationary target, a brief occlusion, then a second location.
+    # Angles are small and projection is separable. This is an ideal fixture.
+    tracker = BlobTracker()
+    yaw, pitch = 0.0, 0.0
+    fx, fy = 430.0, 440.0
+    cx, cy = 160, 120
+    errors = []
+    with subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          universal_newlines=True) as sim:
+        try:
+            for frame_id in range(150):
+                target = (9, -6) if frame_id < 75 else (-5, 4)
+                u = cx + round(fx * math.tan(math.radians(target[0] - yaw)))
+                v = cy - round(fy * math.tan(math.radians(target[1] - pitch)))
+                img = np.zeros((240, 320, 3), dtype=np.uint8)
+                hidden = 65 <= frame_id < 75
+                if not hidden:
+                    cv2.circle(img, (u, v), 12, (0, 0, 255), -1)
+                m = tracker.update(img, frame_id / 25)
+                if m.valid == hidden:
+                    raise RuntimeError("Unexpected visibility in synthetic scene")
+                dyaw = dpitch = 0.0
+                if m.valid:
+                    errors.append(math.hypot(m.raw_px[0] - cx, m.raw_px[1] - cy))
+                    dyaw = math.degrees(math.atan2(m.filtered_px[0] - cx, fx))
+                    dpitch = math.degrees(math.atan2(cy - m.filtered_px[1], fy))
+                else:
+                    errors.append(None)
+                sim.stdin.write("%d %.8f %.8f\n" % (m.valid, dyaw, dpitch))
+                sim.stdin.flush()
+                yaw, pitch = map(float, sim.stdout.readline().split())
+                if not (math.isfinite(yaw) and math.isfinite(pitch)):
+                    raise RuntimeError("Nonfinite feedback")
+            sim.stdin.close()
+            if sim.wait(timeout=5):
+                raise RuntimeError("Synthetic plant exited unexpectedly")
+        finally:
+            if sim.poll() is None:
+                sim.kill()
+    for first, stop in [(0, 65), (75, 150)]:
+        if errors[first] < 20 or max(errors[stop-10:stop]) > 3:
+            raise RuntimeError("Closed-loop error did not converge")
+        print("SIM ONLY: initial %.1f px, final 10 frames max %.1f px" %
+              (errors[first], max(errors[stop-10:stop])))
+    print("SIM ONLY: 150 synthetic frames with a 10-frame occlusion. No hardware tested.")
+
+
+def main():
+    os.chdir(ROOT)
+    suffix = ".exe" if os.name == "nt" else ""
+    suites = {
+        "f32c": ["firmware/core/f32c.c"],
+        "attitude": ["firmware/core/attitude.c"],
+        "bmi088": ["firmware/board/bmi088.c"],
+        "system": core(),
+    }
+    for name, sources in suites.items():
+        exe = ROOT/"build"/("test_" + name + suffix)
+        compile_c(exe, [*sources, "tests/test_" + name + ".c"], ["-Ifirmware/board"])
+        subprocess.run([str(exe)], check=True, timeout=20)
+    plant = ROOT/"build"/("plant" + suffix)
+    compile_c(plant, ["firmware/core/f32c.c", "firmware/core/attitude.c", "tests/plant.c"])
+    simulate(str(plant))
+    tests = unittest.TestSuite()
+    for folder in ("vision", "tools", "tests"):
+        tests.addTests(unittest.TestLoader().discover(folder, top_level_dir=str(ROOT)))
+    outcome = unittest.TextTestRunner(verbosity=2).run(tests)
+    if outcome.skipped or not outcome.wasSuccessful():
+        raise SystemExit(1)
+    print(f"PASS: {outcome.testsRun} Python tests, 4 C suites and 1 optical regression; no hardware.")
+
+
+if __name__ == "__main__":
+    main()
