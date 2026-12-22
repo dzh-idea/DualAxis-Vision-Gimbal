@@ -86,7 +86,9 @@ def main():
         "f32c": ["firmware/core/f32c.c"],
         "attitude": ["firmware/core/attitude.c"],
         "bmi088": ["firmware/board/bmi088.c"],
+        "bmi088_spi": ["firmware/board/bmi088.c", "firmware/board/spi/imu_bus_spi.c"],
         "system": core(),
+        "timing": core(),
     }
     for name, sources in suites.items():
         exe = ROOT/"build"/("test_" + name + suffix)
@@ -108,7 +110,7 @@ def main():
     outcome = unittest.TextTestRunner(verbosity=2).run(tests)
     if outcome.skipped or outcome.expectedFailures or not outcome.wasSuccessful():
         raise SystemExit(1)
-    print(f"PASS: {outcome.testsRun} Python tests, 4 C suites and 1 optical regression; no hardware.")
+    print(f"PASS: {outcome.testsRun} Python tests, {len(suites)} C suites and 1 optical regression. No hardware.")
 
 
 if __name__ == "__main__":

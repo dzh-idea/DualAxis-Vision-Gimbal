@@ -1,8 +1,6 @@
 # Dual-Axis Vision Tracking and Inertial Stabilization Gimbal
 
-[中文说明](README.zh-CN.md)
-
-I built this gimbal to keep a camera pointed at a target as its base moves. A Raspberry Pi 4B locates a red or green marker in OpenCV. An STM32G474RE combines those observations with a BMI088 IMU and commands two brushless motor drives. The controller can hold a line of sight between camera frames and stop following a stale target.
+I built this gimbal to keep a camera pointed at a target as its base moves. A Raspberry Pi 4B locates a red or green marker in OpenCV. An STM32G474RE combines those observations with a BMI088 IMU and commands two brushless motor drives. I implemented the STM32 attitude loop and the UART interface. Each F32C drive runs its own field-oriented motor control (FOC). The application stops following a stale target.
 
 ![Simulated marker loss and recovery with measured pixel error and modeled camera attitude](docs/images/tracking.gif)
 
@@ -39,7 +37,9 @@ With a native C11 compiler this produces `runs/experiments/vision.csv` using a v
 
 ![Camera, Raspberry Pi, STM32 attitude loop, BMI088 feedback, safety interlocks and paired F32C motor drives](docs/images/architecture.svg)
 
-The Pi sends one angular correction per accepted frame. The STM32 latches it once, estimates attitude at a nominal 200 Hz and updates the outer loop at 100 Hz. The STM32 sends paired position commands to the F32C drives. Each drive runs its own inner field-oriented control (FOC). Joint feedback keeps multi-turn motion distinct from the camera's viewing direction.
+The Pi sends a line-of-sight correction for each accepted frame. A marker observed on the left can already be near the center when the packet arrives. I keep a short attitude history on the STM32 so the controller can apply that correction at the estimated capture time. The firmware pairs BMI088 readings at a nominal 200 Hz, updates the attitude loop at 100 Hz and sends position setpoints to the two drives. Encoder feedback distinguishes multi-turn joint position from camera direction.
+
+In a [delay experiment](docs/experiments.md#delayed-observations-and-gyro-bias) with a moving base, compensating for 80 ms of delay reduced simulated pointing RMSE from 2.32° to 1.89°. At 100 ms, observations expired between updates and the error rose to 4.81°. The 120 ms freshness limit still applies.
 
 | Start here | What to inspect |
 |---|---|
@@ -47,6 +47,7 @@ The Pi sends one angular correction per accepted frame. The STM32 latches it onc
 | [Serial protocols](protocol/README.md) | Frame layouts, CRC, XOR and session timing |
 | [Controller](docs/control.md) | Quaternion fusion, axis limits, state transitions and fault handling |
 | [Board integration](docs/board.md) | Pin assignments, startup, linker layout and commissioning checks |
+| [IMU interfaces](docs/imu-interfaces.md) | Default I²C acquisition and a separately tested SPI transport |
 | [Experiments](docs/experiments.md) | Metrics, CSV replay and the limits of each test |
 
 ## Prototype measurements
@@ -67,7 +68,7 @@ I designed and assembled the mechanism, routed the slip-ring wiring for continuo
 </tr>
 </table>
 
-The early assembly photo and the [ten recorded snapshots](examples/bench-steps.csv) document a separate stage of development. The plot shows a 1° change and return on each axis. The readings are too sparse to estimate settling time or verify the performance figures above. The current firmware still needs its own hardware commissioning.
+The early assembly photo and the [ten recorded snapshots](examples/bench-steps.csv) document a separate stage of development. The plot shows a 1° change and return on each axis. At these ten instants the yaw and pitch RMSE values were 0.200° and 0.230°. The sparse record cannot establish settling time or verify the separate performance figures above. The current firmware still needs its own hardware commissioning.
 
 ## Reproduce the software checks
 
@@ -77,11 +78,12 @@ With a native C11 compiler on `PATH`, run the following from the activated envir
 python verify.py
 python -m tools.experiments all
 python -m tools.bench
+python -m tools.disturbance
 python -m tools.imu_replay --demo --out runs/imu
 python -m tools.imu_replay --input runs/imu/input.csv --out runs/replay
 ```
 
-`verify.py` compiles four C suites, runs 70 Python tests and checks an optical feedback loop. The experiment runner saves CSV, JSON and SVG files under `runs/experiments/`. The bench plot uses only the recorded CSV. Linux users can also run `python -m tests.pty_link` to exercise pySerial on a private pseudo-terminal.
+`verify.py` compiles six C suites, runs 83 Python tests and checks an optical feedback loop. The experiment runner saves CSV, JSON and SVG files under `runs/experiments/`. The bench plot uses only the recorded CSV. The delay and bias experiment prints JSON and uses virtual time. Linux users can also run `python -m tests.pty_link` to exercise pySerial on a private pseudo-terminal.
 
 The [IMU replay](docs/experiments.md#body-frame-imu-replay) passes 1,000 synthetic samples through the C estimator. The [CI workflow](.github/workflows/offline.yml) covers the host, Linux serial loopback and uncommissioned ARM build.
 

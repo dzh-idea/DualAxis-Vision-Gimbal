@@ -17,7 +17,7 @@ class Measurement(NamedTuple):
 
     @property
     def valid(self):
-        return self.raw_px is not None
+        return self.raw_px is not None and self.filtered_px is not None
 
 
 class BlobTracker:
@@ -38,7 +38,7 @@ class BlobTracker:
         self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         self.gate, self.hold, self.tau = gate_px, hold_s, tau_s
         self._last_frame = self._last_seen = -math.inf
-        self._raw = self._filtered = self._shape = None
+        self._raw = self._filtered = self._shape = self._area = None
 
     def _blobs(self, frame):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -69,27 +69,38 @@ class BlobTracker:
             raise ValueError("expected H x W x 3 uint8 BGR")
         dt = t - self._last_seen
         if dt > self.hold or frame_bgr.shape != self._shape:
-            self._raw = self._filtered = None
+            self._raw = self._filtered = self._area = None
         self._shape = frame_bgr.shape
         blobs = list(self._blobs(frame_bgr))
         if not blobs:
             return missing
-        candidates = [b for b in blobs if b[2] >= self.threshold] or blobs
+        candidates = [b for b in blobs if b[2] >= self.threshold]
+        if not candidates:
+            area, point, confidence = max(blobs, key=lambda b: b[0])
+            return Measurement(t, point, None, area, confidence)
         if self._raw is None:
-            area, point, confidence = max(candidates, key=lambda b: b[0])
+            # No motion history. Two similarly prominent markers provide no
+            # defensible identity, so do not lock by component enumeration order.
+            candidates.sort(key=lambda b: b[0], reverse=True)
+            area, point, confidence = candidates[0]
+            if len(candidates) > 1 and candidates[1][0] >= .9 * area:
+                return missing
             filtered = point
         else:
-            def distance(blob):
+            # Use scale continuity as well as displacement on reappearance.
+            # A tie is a missing observation and must not advance the filter.
+            matches = []
+            for blob in candidates:
                 x, y = blob[1]
-                return math.hypot(x - self._raw[0], y - self._raw[1])
-
-            match = min(candidates, key=distance)
-            if distance(match) > self.gate:
+                distance = math.hypot(x - self._raw[0], y - self._raw[1])
+                if distance <= self.gate:
+                    cost = distance / self.gate + .75 * abs(math.log(blob[0] / self._area))
+                    matches.append((cost, blob))
+            matches.sort(key=lambda candidate: candidate[0])
+            if not matches or (len(matches) > 1 and matches[1][0] - matches[0][0] < .12):
                 return missing
-            area, point, confidence = match
+            area, point, confidence = matches[0][1]
             alpha = -math.expm1(-dt / self.tau)
             filtered = tuple(a + alpha * (b - a) for a, b in zip(self._filtered, point))
-        if confidence < self.threshold:
-            return Measurement(t, point, None, area, confidence)
-        self._raw, self._filtered, self._last_seen = point, filtered, t
+        self._raw, self._filtered, self._area, self._last_seen = point, filtered, area, t
         return Measurement(t, point, self._filtered, area, confidence)

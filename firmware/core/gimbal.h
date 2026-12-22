@@ -10,8 +10,18 @@ typedef enum {
     ARRIVAL_TIMEOUT, IO_ERROR, SINGULARITY, BAD_TARGET, BUS_STALL
 } Failure;
 
+/* 120 ms of accepted camera latency, even at the estimator's shortest
+ * accepted 2 ms interval. Yaw is unwrapped before storing samples. */
+enum { HISTORY_LEN = 64 };
+typedef struct {
+    uint32_t us;
+    double yaw, pitch;
+} CapturePose;
+
 typedef struct {
     Settings cfg;
+    CapturePose history[HISTORY_LEN];
+    unsigned next_pose, pose_count;
     Fusion imu;
     AttController outer;
     AttTarget goal;

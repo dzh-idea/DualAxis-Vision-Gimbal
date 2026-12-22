@@ -15,11 +15,11 @@ typedef struct {
 typedef struct {
     uint8_t phase;
     uint16_t point;
-    uint32_t started_ms, leg_ms, dwell_ms;
+    uint32_t started_ms, leg_ms, dwell_ms, profile_us;
     bool dwelling;
     double goal[2];
 } Motion;
 bool motion_allowed(const Settings *s, Mode mode);
 bool motion_tick(Motion *m, Mode mode, const Settings *s, const AttFeedback *f,
-                 uint32_t ms, double out[2]);
+                 uint32_t ms, uint32_t period_us, double out[2]);
 #endif

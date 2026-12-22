@@ -1,6 +1,7 @@
 """Draw the early prototype's sparse UART snapshots without interpolation."""
 from csv import DictReader
-from math import ceil, floor
+from math import ceil, floor, fsum, sqrt
+import json
 from pathlib import Path
 
 
@@ -14,6 +15,18 @@ def snapshots(source):
     if len(rows) < 2 or any(b["t_ms"] <= a["t_ms"] for a, b in zip(rows, rows[1:])):
         raise ValueError("Need at least two samples in increasing time order")
     return rows
+
+
+def errors(rows):
+    """Pointwise errors at logged instants. Never assume a uniform sample rate."""
+    if not rows:
+        raise ValueError("Missing observations")
+    metrics = {"samples": len(rows), "span_s": (rows[-1]["t_ms"] - rows[0]["t_ms"]) / 1000}
+    for name, target, reading in (("yaw", "TY", "BY"), ("pitch", "TP", "BP")):
+        residuals = [(r[reading] - r[target]) / 10. for r in rows]
+        metrics[name] = dict(peak_deg=max(map(abs, residuals)),
+                             rmse_deg=sqrt(fsum(e * e for e in residuals) / len(rows)))
+    return metrics
 
 
 def render(rows, output):
@@ -65,4 +78,4 @@ def render(rows, output):
 if __name__ == "__main__":
     data = snapshots(ROOT / "examples/bench-steps.csv")
     render(data, ROOT / "runs/bench/steps.svg")
-    print(f"Rendered {len(data)} recorded snapshots in runs/bench/steps.svg")
+    print(json.dumps(errors(data), indent=2))

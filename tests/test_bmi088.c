@@ -89,6 +89,37 @@ static unsigned tick(void)
     return poll_for(5000);
 }
 
+/* One channel misses its middle conversion. Place the other channel
+ * between conversions so both resulting pairs still pass the skew gate.
+ * Poll the actual state machine instead of injecting paired timestamps. */
+static void missed_conversion(bool missing_accel)
+{
+    assert(boot());
+    ImuSample first = {0};
+    unsigned count = 0;
+    for (unsigned t = 0; t < 12000; t += 10) {
+        if (t == 0 || t == 10000) {
+            if (missing_accel) acc[3] = 0x80;
+            else gyro[0x0E] = 1;
+        }
+        if (t == 2400 || t == 7400) {
+            if (missing_accel) gyro[0x0E] = 1;
+            else acc[3] = 0x80;
+        }
+        if (poll_for(10)) {
+            ++count;
+            if (count == 1) first = sample;
+        }
+    }
+    assert(count == 2 && first.missed == 0 && sample.errors == 0);
+    uint32_t da = sample.accel_us - first.accel_us;
+    uint32_t dg = sample.gyro_us - first.gyro_us;
+    uint32_t slow = missing_accel ? da : dg, regular = missing_accel ? dg : da;
+    assert(slow >= 9000u && slow <= 11000u);
+    assert(regular >= 4000u && regular <= 6000u);
+    assert(sample.missed == 1);
+}
+
 int main(void)
 {
     assert(!boot());
@@ -144,6 +175,8 @@ int main(void)
     assert(poll_for(730000) == 0);
     assert(tick() == 0);       /* configuration loss latched */
     assert(boot() && tick() == 1);
-    puts("BMI088 mock: identity/readback, 200 Hz, scale, wrap, skew, FIFO, I2C, clipping and audit passed");
+    missed_conversion(true);
+    missed_conversion(false);
+    puts("BMI088 mock: asymmetric gaps, identity/readback, 200 Hz, scale, wrap, skew, FIFO, I2C, clipping and audit passed");
     return 0;
 }

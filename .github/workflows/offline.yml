@@ -37,6 +37,7 @@ jobs:
         run: |
           python -m tools.experiments all
           python -m tools.bench
+          python -m tools.disturbance
           python -m tools.imu_replay --demo --out runs/imu
           python -m tools.imu_replay --input runs/imu/input.csv --out runs/replay
           cmp runs/imu/attitude.csv runs/replay/attitude.csv

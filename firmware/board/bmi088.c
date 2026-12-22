@@ -109,7 +109,8 @@ static bool pair(ImuSample *out, uint32_t now)
         uint32_t ja = diff(da, PERIOD_US), jg = diff(dg, PERIOD_US);
         s->jitter_us = ja > jg ? ja : jg;
         /* Count missing pairs once even when both channels skipped a cycle. */
-        s->missed += (dg - PERIOD_US / 2u) / PERIOD_US;
+        uint32_t interval = da > dg ? da : dg;
+        s->missed += (interval - PERIOD_US / 2u) / PERIOD_US;
     }
     imu.prev_a = s->accel_us;
     imu.prev_g = s->gyro_us;

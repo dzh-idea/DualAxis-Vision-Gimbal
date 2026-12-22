@@ -30,7 +30,11 @@ void bus_start(MotorBus *b, const uint16_t rpm[2])
 
 void bus_stop(MotorBus *b)
 {
-    if (b->enabled) b->stopping=2;
+    if (b->enabled) {
+        /* A restart must use two fresh encoder readings after both disables. */
+        b->stopping=2;
+        b->seen[0]=b->seen[1]=false;
+    }
     b->dirty=b->ready=b->enabled=false;
     b->slot=b->stage=0;
 }
@@ -50,6 +54,11 @@ void bus_byte(MotorBus *b, uint8_t v, uint32_t us)
     f32c_angle_t a;
     if (!f32c_feed(&b->parser,v,&a)) return;
     if (a.id!=b->awaiting || us-b->request_us>=REPLY_US) {
+        ++b->unexpected;
+        return;
+    }
+    if (b->stopping) {
+        b->awaiting=0;  /* discard a matching reply issued before STOP */
         ++b->unexpected;
         return;
     }

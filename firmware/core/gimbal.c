@@ -23,11 +23,49 @@ void gimbal_clock(Gimbal *g, uint32_t us)
     g->remainder_us%=1000;
 }
 
+static void remember_pose(Gimbal *g)
+{
+    g->history[g->next_pose]=(CapturePose){g->imu.us, g->imu.yaw, g->imu.pitch};
+    g->next_pose=(g->next_pose+1u)%HISTORY_LEN;
+    if (g->pose_count<HISTORY_LEN) ++g->pose_count;
+}
+
+static bool pose_at_capture(const Gimbal *g, uint32_t age_us, double angles[2])
+{
+    if (!g->pose_count || !g->imu.ready || g->imu.singular) return false;
+    unsigned n=(g->next_pose+HISTORY_LEN-1u)%HISTORY_LEN;
+    const CapturePose *newer=&g->history[n];
+    uint32_t near_age=g->us-newer->us;
+    if (near_age>16000u) return false;
+    if (age_us<=near_age) {
+        /* Use the latest observation for sub-sample delays. Never predict. */
+        angles[0]=newer->yaw;
+        angles[1]=newer->pitch;
+        return true;
+    }
+    for (unsigned i=1; i<g->pose_count; ++i) {
+        n=(n+HISTORY_LEN-1u)%HISTORY_LEN;
+        const CapturePose *older=&g->history[n];
+        uint32_t far_age=g->us-older->us;
+        if (far_age<=near_age || far_age-near_age>16000u) return false;
+        if (age_us<=far_age) {
+            const double u=(double)(age_us-near_age)/(far_age-near_age);
+            angles[0]=newer->yaw+u*(older->yaw-newer->yaw);
+            angles[1]=newer->pitch+u*(older->pitch-newer->pitch);
+            return true;
+        }
+        newer=older;
+        near_age=far_age;
+    }
+    return false;
+}
+
 static void stop(Gimbal *g)
 {
     bus_stop(&g->bus);
     att_disarm(&g->outer);
     g->has_frame=g->valid=g->tracking=g->ticket=false;
+    g->pose_count=g->next_pose=0;
     g->mode=g->fault ? FAULT : DISARMED;
 }
 
@@ -53,6 +91,7 @@ void gimbal_sensor(Gimbal *g, const float acc[3], const float gyro[3],
         return;
     }
     g->oldest_us=a>b ? acc_us : gyro_us;
+    if (g->mode==TRACK && g->imu.ready && !g->imu.singular) remember_pose(g);
 }
 
 static double joint(const Gimbal *g, int i)
@@ -114,6 +153,7 @@ static bool arm(Gimbal *g, Mode m)
     g->last_pair=g->bus.pairs;
     g->pair_us=g->us;
     g->last_valid=g->ms;
+    if (m==TRACK) remember_pose(g);
     bus_start(&g->bus,g->cfg.rpm);
     return true;
 }
@@ -141,11 +181,18 @@ static unsigned target(Gimbal *g, const uint8_t *p, uint32_t delay)
         lose_target(g);
         return p[12] ? 2 : 0;
     }
+    double pose[2]={g->imu.yaw,g->imu.pitch};
+    /* A new sequence number does not guarantee a newer exposure. Never
+       interpolate across a stop, a sensor gap or a previous session. */
+    if (g->mode==TRACK && (age>g->ms-g->last_valid ||
+                           !pose_at_capture(g,age*1000u,pose))) {
+        lose_target(g);
+        return 2;
+    }
     g->valid=true;
     g->last_valid=g->ms-age;
-    /* Latch a camera-relative displacement ONCE, in the current attitude frame. */
-    g->goal.target_deg[0]=g->imu.yaw-g->datum[0]+y;
-    g->goal.target_deg[1]=g->imu.pitch-g->datum[1]+t;
+    g->goal.target_deg[0]=pose[0]-g->datum[0]+y;
+    g->goal.target_deg[1]=pose[1]-g->datum[1]+t;
     return 0;
 }
 
@@ -232,7 +279,8 @@ static bool submit(Gimbal *g, const double pos[2], const AttFeedback *f)
         if (!isfinite(pos[i]) || pos[i]<a->min_deg || pos[i]>a->max_deg ||
             fabs(pos[i]-f->encoder_deg[i])>a->following_deg) return false;
         long tenth=lround(pos[i]*10);
-        if (tenth*.1<a->min_deg || tenth*.1>a->max_deg) return false;
+        if (tenth*.1<a->min_deg || tenth*.1>a->max_deg ||
+            fabs(tenth*.1-f->encoder_deg[i])>a->following_deg+1e-9) return false;
         pair[i]=g->home[i]+g->cfg.sign[i]*(int32_t)tenth;
         /* The UART may still be waiting on a query. A coalesced target must
            respect the step relative to the last pair actually put on the bus. */
@@ -289,11 +337,12 @@ void gimbal_tick(Gimbal *g)
         }
         memcpy(pair,g->outer.position_deg,sizeof pair);
     } else {
-        if (!motion_tick(&g->plan,g->mode,&g->cfg,&f,g->ms,pair))
+        if (!motion_tick(&g->plan,g->mode,&g->cfg,&f,g->ms,dt,pair))
             { gimbal_fault(g,ARRIVAL_TIMEOUT); return; }
         for (int i=0;i<2;++i) {
             const AttAxisConfig *a=&g->cfg.control.axis[i];
-            if (fabs(pair[i]-g->outer.position_deg[i])>a->step_deg)
+            const double change=fabs(pair[i]-g->outer.position_deg[i]);
+            if (change>a->step_deg || change>a->speed_dps*dt*1e-6+1e-9)
                 { gimbal_fault(g,OUT_OF_RANGE); return; }
         }
     }

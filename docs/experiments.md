@@ -14,7 +14,7 @@ On October 30, 2026, the early prototype received separate yaw and pitch updates
 | `TY`, `TP` | Yaw and pitch setpoints | 0.1° |
 | `BY`, `BP` | IMU estimates of yaw and pitch | 0.1° |
 
-Run `python -m tools.bench` to regenerate `runs/bench/steps.svg`. Markers represent logged values at their own timestamps. The data do not establish the exact command times, simultaneous axis updates, continuous tracking error, overshoot or settling time. The original full serial session is outside this repository.
+Run `python -m tools.bench` to regenerate `runs/bench/steps.svg` and calculate unweighted residuals at the ten recorded instants. Yaw RMSE was 0.200° and peak absolute error 0.5°. Pitch RMSE was 0.230° and peak absolute error 0.6°. Each residual is the IMU estimate minus the setpoint in degrees. Markers represent logged values at their own timestamps. The data do not establish the exact command times, simultaneous axis updates, continuous tracking error, overshoot or settling time. The original full serial session is outside this repository.
 
 ## Four independent software experiments
 
@@ -80,3 +80,35 @@ gyro_us,accel_us,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps
 Use calibrated units in the forward, right, down frame. Specific force at rest is approximately (0, 0, −1) g. Both timestamps are strictly increasing, unwrapped microseconds from the same clock. The replay uses the later timestamp as arrival time and converts the two timestamps to the firmware's 32-bit timer. It omits unknown transport delay. Duplicate, reversed or non-finite data abort the import. Sensor rejections leave the angle and quaternion columns empty. A new 400-sample stationary interval is required after a rejection. A singular attitude is marked separately.
 
 This fixture has a 2 s stationary interval with a constant gyro bias, a 30° yaw rotation and a 15° pitch rotation. The last estimate was 30.000° yaw and 15.012° pitch. A CSV replay produced the same rows as the generated sequence. The [tests](../tools/test_imu_replay.py) also cover timer wrap, excessive skew, gaps and saturation. The replay exercises estimation only. Motor-bus commands and the feedback loop are tested separately with the digital plant.
+
+## Delayed observations and gyro bias
+
+Run `python -m tools.disturbance` in the activated environment to print the [experiment results](../tools/disturbance.py) as JSON. The program runs the same firmware control core, sensor fusion and packet parser as the other host experiments. It substitutes ideal angular measurements for image processing to isolate transport delay. The 25 Hz marker stays fixed at +4° yaw and −2° pitch. The base moves through a sinusoid of amplitude 6° at 0.7 Hz. Each six-second run uses a 5 ms plant step and excludes the first two seconds for acquisition. The combined error is the Euclidean norm of yaw and pitch residuals against plant truth. Each RMS value uses 800 samples.
+
+| Image age (ms) | Previous RMSE (°) | Current RMSE (°) | Current peak (°) |
+| ---: | ---: | ---: | ---: |
+| 0 | 1.885 | 1.885 | 2.633 |
+| 20 | 1.978 | 1.886 | 2.638 |
+| 40 | 2.076 | 1.886 | 2.633 |
+| 60 | 2.189 | 1.886 | 2.633 |
+| 80 | 2.320 | 1.886 | 2.633 |
+| 100 | 4.898 | 4.812 | 8.665 |
+
+The previous version added a delayed observation to the attitude at receipt. The current version reconstructs the estimated pose at exposure. At 100 ms the observation has only 20 ms left before expiry, less than a full camera period. The controller holds its command between valid observations. Reducing pipeline latency is essential in this regime. The [regression tests](../tests/test_disturbance.py) also vary the starting phase and reject reordered exposures.
+
+For the bias experiment, the simulated IMU stays level. After calibration, both the pitch-rate and vertical gyro channels receive a constant ±0.1°/s offset for 60 s. The RMS pitch error during the last second fell from 0.06250° to 0.00071°. The yaw estimate still accumulated about 6° of error in either direction. A six-axis IMU lacks an absolute heading reference. This controlled offset test does not characterize temperature sensitivity.
+
+To reproduce the earlier results on a POSIX system with a full Git history, compile the same experiment against a separate export of the previous controller. Use an empty destination.
+
+```sh
+mkdir -p build/previous
+git archive 8e244798bcb8 | tar -x -C build/previous
+cp tools/disturbance.py build/previous/tools/
+(cd build/previous && python -m tools.disturbance)
+```
+
+## Timing and recovery
+
+The [C timing fixture](../tests/test_timing.c) drives both scan directions with alternating intervals of `10 + j` and `10 − j` ms. It tests all integer values of `j` from zero to five with immediate quantized encoder feedback. All twelve runs reached all four corners. Total time including prepositioning rose from 9.210 s at zero jitter to 9.695 s at 5 ms jitter. Peak quantized increments were 1.4° in yaw and 1.1° in pitch across all runs. These figures describe a synchronous encoder fixture. The independent serial-bus simulation above includes transmission and turnaround.
+
+A separate test crosses the 32-bit timer rollover during a delayed observation. Others inject an encoder reply after STOP, a sensor outage alongside link corruption, stale commands and a missing heartbeat. The controller must keep the first fault, reject premature restart and require a new arming sequence after recovery. The active control deadline remains 15 ms.

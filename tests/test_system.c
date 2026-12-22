@@ -133,14 +133,18 @@ static void trajectory(void)
     AttFeedback f={0};
     double pair[2];
     assert(motion_allowed(&c,ROTATE));
-    assert(motion_tick(&m,SCAN,&c,&f,100,pair));
-    assert(motion_tick(&m,SCAN,&c,&f,2100,pair));
+    assert(motion_tick(&m,SCAN,&c,&f,100,10000,pair));
+    for (uint32_t t=110;t<2100;t+=10)
+        assert(motion_tick(&m,SCAN,&c,&f,t,10000,pair));
+    assert(motion_tick(&m,SCAN,&c,&f,2100,10000,pair));
     assert(pair[0]==-120 && pair[1]==25);
-    assert(!motion_tick(&m,SCAN,&c,&f,3110,pair) && m.phase==6);
+    assert(!motion_tick(&m,SCAN,&c,&f,3110,10000,pair) && m.phase==6);
     c.start_side=-1;
     m=(Motion){0};
-    assert(motion_tick(&m,SCAN,&c,&f,0,pair));
-    assert(motion_tick(&m,SCAN,&c,&f,2000,pair) && pair[0]==120);
+    assert(motion_tick(&m,SCAN,&c,&f,0,10000,pair));
+    for (uint32_t t=10;t<2000;t+=10)
+        assert(motion_tick(&m,SCAN,&c,&f,t,10000,pair));
+    assert(motion_tick(&m,SCAN,&c,&f,2000,10000,pair) && pair[0]==120);
 }
 
 static bool spy_tx(void *context, const uint8_t *p, size_t n)

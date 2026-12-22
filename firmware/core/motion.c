@@ -49,7 +49,7 @@ static void corner(Mode mode, int side, int index, double dst[2])
 }
 
 bool motion_tick(Motion *m, Mode mode, const Settings *s, const AttFeedback *f,
-                 uint32_t ms, double out[2])
+                 uint32_t ms, uint32_t period_us, double out[2])
 {
     if (!m->point) {
         m->point=1;
@@ -65,7 +65,28 @@ bool motion_tick(Motion *m, Mode mode, const Settings *s, const AttFeedback *f,
     uint32_t duration=mode==ROTATE ? 8000 : m->point==1 ? 2000 :
                       mode==SCAN ? s->segment_ms[m->point-2] : 1500;
     uint32_t age=ms-m->leg_ms;
-    double u=fmin(1.,(double)age/duration);
+    /* A delayed control update cannot spend two command increments at
+       once. Bound progress along the same cubic for both axes. Keep 0.1
+       degree for rounding and keep the independent wall-clock deadline. */
+    const uint32_t span=duration*1000u;
+    if (!span || m->profile_us>span) return false;
+    uint32_t advance=age ? period_us : 0;
+    /* The steepest part of this particular interval is closest to 1/2.
+       Using the global peak for every interval needlessly delays the ends. */
+    const double lo=(double)m->profile_us/span;
+    const double hi=fmin(1.,lo+(double)advance/span);
+    const double peak=fmax(lo,fmin(hi,.5));
+    const double slope=6.*peak*(1.-peak);
+    for (int i=0; i<2; ++i) {
+        const double travel=fabs(m->goal[i]-from[i]);
+        if (travel>0 && slope>0) {
+            const double room=s->control.axis[i].step_deg-.1;
+            const double max_us=room*span/(slope*travel);
+            if (max_us<advance) advance=(uint32_t)fmax(0.,max_us);
+        }
+    }
+    m->profile_us+=advance<span-m->profile_us ? advance : span-m->profile_us;
+    double u=(double)m->profile_us/span;
     bool there=true;
     for (int i=0;i<2;++i) {
         out[i]=from[i]+(m->goal[i]-from[i])*u*u*(3-2*u);
@@ -82,7 +103,7 @@ bool motion_tick(Motion *m, Mode mode, const Settings *s, const AttFeedback *f,
         m->phase=6;
         return false;
     }
-    if (!there) m->dwelling=false;
+    if (m->profile_us<span || !there) m->dwelling=false;
     else if (!m->dwelling) {
         m->dwelling=true;
         m->dwell_ms=ms;
@@ -95,6 +116,7 @@ bool motion_tick(Motion *m, Mode mode, const Settings *s, const AttFeedback *f,
         return true;
     }
     m->leg_ms=ms;
+    m->profile_us=0;
     m->phase=mode==ENDURANCE ? 5 : (uint8_t)m->point;
     ++m->point;
     return true;

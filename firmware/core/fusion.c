@@ -61,9 +61,22 @@ bool fusion_update(Fusion *f, const float mount[9], const float accel[3],
             f->steady=0;
             return true;
         }
+        /* Reject oscillation that averages to zero even when every
+           individual rate is inside the startup gate. */
+        if (!f->steady) f->gyro_m2=0;
         ++f->steady;
-        for (int i=0; i<3; ++i) f->bias[i]+=(w[i]-f->bias[i])/f->steady;
+        for (int i=0; i<3; ++i) {
+            double difference=w[i]-f->bias[i];
+            f->bias[i]+=difference/f->steady;
+            f->gyro_m2+=difference*(w[i]-f->bias[i]);
+        }
         if (f->steady < 400) return true;
+        if (f->gyro_m2 > .2*.2*(f->steady-1)) {
+            f->steady=0;
+            return true;
+        }
+        for (int i=0; i<3; ++i) f->trim[i]=0;
+        f->quiet_us=0;
         const double r=atan2(down[1],down[2])*.5;
         const double p=atan2(-down[0],hypot(down[1],down[2]))*.5;
         f->q[0]=cos(r)*cos(p); f->q[1]=sin(r)*cos(p);
@@ -75,11 +88,27 @@ bool fusion_update(Fusion *f, const float mount[9], const float accel[3],
     }
     const double a=f->q[0], b=f->q[1], c=f->q[2], d=f->q[3];
     double estimate[3]={2*(b*d-a*c),2*(a*b+c*d),1-2*(b*b+c*c)};
-    double delta[3]={0};
+    double delta[3]={0}, innovation[3];
     for (int i=0; i<3; ++i) {
         w[i]-=f->bias[i];
         int j=(i+1)%3, k=(i+2)%3;
-        double corr=fabs(g-1)<.1 ? 1.6*(down[j]*estimate[k]-down[k]*estimate[j]) : 0;
+        innovation[i]=down[j]*estimate[k]-down[k]*estimate[j];
+    }
+    /* Estimate only the tilt component. Gravity gives no heading
+       reference. Disable adaptation during motion or large corrections. */
+    if (fabs(g-1)<.015 && norm(w)<.5 && norm(innovation)<.006) {
+        if (f->quiet_us<2000000u) f->quiet_us+=dt_us;
+        else {
+            for (int i=0; i<3; ++i)
+                f->trim[i]-=.12*innovation[i]*1e-6*dt_us/rad;
+            const double size=norm(f->trim);
+            if (size>.25)
+                for (int i=0; i<3; ++i) f->trim[i]*=.25/size;
+        }
+    } else f->quiet_us=0;
+    for (int i=0; i<3; ++i) {
+        w[i]-=f->trim[i];
+        double corr=fabs(g-1)<.1 ? 1.6*innovation[i] : 0;
         delta[i]=(w[i]*rad+corr)*.5e-6*dt_us;
     }
     const double x=delta[0], y=delta[1], z=delta[2];
