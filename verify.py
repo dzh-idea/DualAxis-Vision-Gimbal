@@ -21,9 +21,11 @@ def simulate(exe, timeout=30):
     yaw, pitch = 0.0, 0.0
     fx, fy = 430.0, 440.0
     cx, cy = 160, 120
-    errors = []
+    errors: list[float | None] = []
     with subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           universal_newlines=True) as sim:
+        if sim.stdin is None or sim.stdout is None:
+            raise RuntimeError("Could not open plant pipes")
         # Bound the pipe read too. wait(timeout) covers only process shutdown.
         expired = threading.Event()
 
@@ -72,10 +74,12 @@ def simulate(exe, timeout=30):
             if sim.poll() is None:
                 sim.kill()
     for first, stop in [(0, 65), (75, 150)]:
-        if errors[first] < 20 or max(errors[stop-10:stop]) > 3:
+        initial = errors[first]
+        tail = [x for x in errors[stop-10:stop] if x is not None]
+        if initial is None or initial < 20 or len(tail) != 10 or max(tail) > 3:
             raise RuntimeError("Closed-loop error did not converge")
         print("SIM ONLY: initial %.1f px, final 10 frames max %.1f px" %
-              (errors[first], max(errors[stop-10:stop])))
+              (initial, max(tail)))
     print("SIM ONLY: 150 synthetic frames with a 10-frame occlusion. No hardware tested.")
 
 
@@ -88,6 +92,7 @@ def main():
         "bmi088": ["firmware/board/bmi088.c"],
         "bmi088_spi": ["firmware/board/bmi088.c", "firmware/board/spi/imu_bus_spi.c"],
         "system": core(),
+        "frame_safety": ["firmware/core/f32c.c", "firmware/core/bus.c", "firmware/core/wire.c"],
         "timing": core(),
     }
     for name, sources in suites.items():

@@ -8,6 +8,15 @@ import cv2
 import numpy as np
 
 from .tracker import BlobTracker
+from .wire import finite_number, frame_number
+
+
+def _numeric_calibration(values):
+    # NumPy normally coerces mixed lists such as [True, 0.0] to floats.
+    raw = np.asarray(values, dtype=object)
+    if not all(finite_number(x) for x in raw.flat):
+        raise ValueError("Expected finite numeric calibration coefficients")
+    return raw.astype(np.float64)
 
 
 class Camera:
@@ -17,10 +26,10 @@ class Camera:
         if any(isinstance(v, bool) or not isinstance(v, (int, np.integer)) for v in (width, height)):
             raise ValueError("Calibration size must use integer pixels")
         self.size = (int(width), int(height))
-        self.K = np.array(K, dtype=np.float64)
-        self.dist = np.array(distortion, dtype=np.float64).reshape(-1)
+        self.K = _numeric_calibration(K)
+        self.dist = _numeric_calibration(distortion).reshape(-1)
         self.synthetic = synthetic
-        self.axis = None if axis_map is None else np.array(axis_map, dtype=np.float64)
+        self.axis = None if axis_map is None else _numeric_calibration(axis_map)
         if (min(self.size) <= 0 or self.K.shape != (3, 3)
                 or not np.isfinite(self.K).all()
                 or min(self.K[0, 0], self.K[1, 1]) <= 0
@@ -83,11 +92,13 @@ class Pipeline:
 
     def process(self, frame_bgr, frame_id, capture_s, now_s=None, scene_s=None):
         """One row per capture. Optional now_s is for deterministic replay/tests."""
+        frame_id = frame_number(frame_id)
         start = monotonic() if now_s is None else now_s
         raw = filtered = (None, None)
         confidence, reason = 0., "ok"
-        delta = (None, None)
-        if not all(map(math.isfinite, (capture_s, start))) or capture_s > start:
+        delta: tuple[float | None, float | None] = (None, None)
+        if (not all(map(finite_number, (capture_s, start))) or capture_s > start
+                or (scene_s is not None and not finite_number(scene_s))):
             reason = "bad_time"
         elif frame_id <= self.last_id or capture_s <= self.last_s:
             reason = "out_of_order"
@@ -107,24 +118,27 @@ class Pipeline:
                     reason = "missing"
                 else:
                     raw = m.raw_px
-                    if not math.isfinite(confidence) or confidence < self.confidence or m.filtered_px is None:
+                    if (not finite_number(confidence) or not self.confidence <= confidence <= 1.
+                            or m.filtered_px is None):
                         reason = "low_confidence"
                     else:
                         filtered = m.filtered_px
                         if self.camera is None or self.camera.axis is None:
                             reason = "pixel_only"
                         else:
-                            delta = tuple(map(float, self.camera.correction(self.aim, filtered)))
-                            if not all(map(math.isfinite, delta)):
+                            yaw, pitch = self.camera.correction(self.aim, filtered)
+                            correction = float(yaw), float(pitch)
+                            delta = correction
+                            if not all(map(math.isfinite, correction)):
                                 reason = "bad_projection"
-                            elif max(map(abs, delta)) > 60.:
+                            elif max(map(abs, correction)) > 60.:
                                 reason = "outside_mcu_range"
 
         def offsets(point):
             return tuple(p - a if p is not None else None for p, a in zip(point, self.aim))
 
         end = monotonic() if now_s is None else now_s
-        age = end - capture_s
+        age = end - capture_s if finite_number(end) and finite_number(capture_s) else math.nan
         if age > self.max_age and reason != "out_of_order":
             reason = "expired"
         valid = int(reason == "ok")

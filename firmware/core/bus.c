@@ -30,6 +30,7 @@ void bus_start(MotorBus *b, const uint16_t rpm[2])
 
 void bus_stop(MotorBus *b)
 {
+    b->candidate.id=0;
     if (b->enabled) {
         /* A restart must use two fresh encoder readings after both disables. */
         b->stopping=2;
@@ -51,22 +52,26 @@ void bus_byte(MotorBus *b, uint8_t v, uint32_t us)
     /* A bad or late reply still occupied the line. Start the silent
        interval after its last byte, even when no frame was decoded. */
     b->idle_us = us;
+    if (b->candidate.id) {
+        /* More bytes in the same reply window invalidate its apparent
+           first nine bytes, even when their checksum happened to match. */
+        b->candidate.id=0;
+        ++b->unexpected;
+    }
+    if (b->awaiting && b->reply_bytes<=F32C_FEEDBACK_LEN) ++b->reply_bytes;
     f32c_angle_t a;
     if (!f32c_feed(&b->parser,v,&a)) return;
     if (a.id!=b->awaiting || us-b->request_us>=REPLY_US) {
         ++b->unexpected;
         return;
     }
-    if (b->stopping) {
-        b->awaiting=0;  /* discard a matching reply issued before STOP */
+    if (b->stopping || b->reply_bytes!=F32C_FEEDBACK_LEN) {
+        b->awaiting=0;  /* pre-STOP or non-canonical transaction */
         ++b->unexpected;
         return;
     }
-    int i=a.id-1;
-    b->feedback[i]=a.tenths_deg;
-    b->stamp[i]=us;
-    ++b->count[i];
-    b->seen[i]=true;
+    b->candidate=a;
+    b->received_us=us;
     b->awaiting=0;
 }
 
@@ -75,6 +80,15 @@ void bus_service(MotorBus *b, uint32_t us, bool idle, BusSend send, void *ctx)
     if (!b->online) {
         if (us-b->boot_us<BOOT_US) return;
         b->online=true;
+    }
+    if (b->candidate.id) {
+        if (us-b->received_us<GAP_US) return;
+        int i=b->candidate.id-1;
+        b->feedback[i]=b->candidate.tenths_deg;
+        b->stamp[i]=b->received_us;
+        ++b->count[i];
+        b->seen[i]=true;
+        b->candidate.id=0;
     }
     if (!idle) return;
     if (b->busy) {
@@ -116,6 +130,7 @@ void bus_service(MotorBus *b, uint32_t us, bool idle, BusSend send, void *ctx)
         n=f32c_query_total(id,p,sizeof p);
         if (!send(ctx,p,n)) return;
         b->parser.used=0;
+        b->reply_bytes=0;
         b->query^=1;
         b->request_us=us;
         b->awaiting=id;

@@ -34,7 +34,7 @@ ACK status 0 means accepted, 1 invalid content, 2 a timing or sequence violation
 ### Session timing
 
 1. The [Pi client](../vision/link.py) sends STOP first, waits for ACK and returns the ticket in a MODE request within 500 ms. The ticket limits accidental replay and provides no authentication.
-2. The [controller](../firmware/core/gimbal.c) accepts forward sequence increments of 1–32767 modulo 65536. It separately rejects duplicate and old image IDs in the 32-bit frame space. A valid STOP preempts stale or truncated commands.
+2. The [controller](../firmware/core/gimbal.c) accepts forward sequence increments of 1–32767 modulo 65536. It separately rejects duplicate and old image IDs in the 32-bit frame space. A valid STOP bypasses sequence checks. [Overlapping frames](#receiver-boundaries) can still yield a valid command before the STOP.
 3. The MCU compares elapsed intervals on each endpoint to estimate added queueing delay, allowing at most one millisecond of drift correction per ten seconds. This budget depends on elapsed time, so increasing the packet rate cannot hide a slowly growing queue. It rejects extra delay or total image age above 120 ms. This estimate cannot identify a constant one-way delay. The Pi logs half the round-trip time as an approximation.
 4. The [attitude history](../docs/control.md) associates each accepted correction with its exposure. Reordered captures are rejected even with new packet IDs. Tracking freezes on an invalid observation or after 120 ms without fresh data. The MCU latches a fault after 600 ms without a valid target or 300 ms without a heartbeat. The Pi checks pending ACKs at 200 ms and telemetry age at 240 ms. On failure it attempts STOP.
 5. Invalid lengths, versions and CRCs force a search for the next plausible frame. The controller accepts command kinds only. The Pi matches ACKs to outstanding commands and ignores repeated or old telemetry.
@@ -81,3 +81,23 @@ The yaw query is `7A 01 0E 01 74 7B` and pitch is `7A 02 0E 01 77 7B`. Replies a
 [The bus scheduler](../firmware/core/bus.c) waits 1.5 s after startup. It permits one outstanding query with a 5.5 ms deadline and a minimum 1 ms quiet interval after transmission or reception, including malformed replies. A valid response must match the pending ID. This protocol lacks sequence numbers, so an extremely late reply can land in a later window for the same ID.
 
 After a commissioned mode starts, the scheduler stages enable, mode, speed and present-position commands for both axes. It then transmits paired setpoints and polls the encoders. STOP discards pending commands and schedules both disables if the bus was active. An active stop also discards encoder validity. Both axes must return fresh readings before the next motion session. Bytes already on the wire cannot be recalled. Verify disable behavior independently on the installed drive revision.
+
+## Receiver boundaries
+
+The MCU checks a rolling 14-byte STOP window independently of the command parser.
+This preserves a complete STOP even when an earlier command consumes its first byte
+as a valid CRC byte. In an ambiguous overlap both frames may be recognized. A STOP
+cannot retract a command already emitted. Keep an independent physical stop available.
+
+The F32C byte codec can decode overlapping prefixes as valid replies. The motor bus
+accepts exactly nine bytes for the pending query and waits for 1 ms of silence
+before committing a reading. More bytes during that interval discard the candidate.
+Freshness is measured from receipt of the last byte. A delayed same-ID reply in a
+later query, or an isolated corrupt word with a valid check byte, is indistinguishable
+on this protocol. Verify line timing and encoder plausibility on the actual hardware.
+
+The [host regression](../tests/test_frame_safety.c) appends a complete STOP at every
+cut of one TARGET frame. It also checks a 13-byte overlapping reply, the 1 ms
+boundary across timer rollover and a STOP before a pending reading is committed.
+These tests use synthetic byte timestamps. They do not measure UART latency or
+the time needed for either motor to stop.

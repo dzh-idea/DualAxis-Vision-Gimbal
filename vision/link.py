@@ -3,13 +3,15 @@ import os
 import secrets
 import time
 
-from .wire import Kind, Mode, Parser, Sender, decode
+from .wire import Kind, Mode, Parser, Sender, decode, finite_number, frame_number, valid_flag
 
 
 def open_port(name):
     import serial
-    kwargs = {"exclusive": True} if os.name == "posix" else {}
-    port = serial.Serial(name, baudrate=115200, timeout=0, write_timeout=.04, **kwargs)
+    if os.name == "posix":
+        port = serial.Serial(name, baudrate=115200, timeout=0, write_timeout=.04, exclusive=True)
+    else:
+        port = serial.Serial(name, baudrate=115200, timeout=0, write_timeout=.04)
     try:
         port.reset_input_buffer()
         return port
@@ -50,6 +52,8 @@ class Link:
         for packet in packets:
             data = decode(packet)
             if packet.kind == Kind.TELEMETRY:
+                if not all(finite_number(value) for value in data.values()):
+                    raise RuntimeError("Non-finite MCU telemetry")
                 if self.mode is not None:
                     if data["fault"] or data["mode"] != self.mode or data["token"] != self.token:
                         self.log("telemetry", dict(received_s=now, **data))
@@ -117,13 +121,20 @@ class Link:
             self.heartbeat_s = now
 
     def target(self, row):
-        if self.mode not in (Mode.TRACK, Mode.DRY_RUN) or row["frame_id"] <= self.last_frame:
+        if self.mode not in (Mode.TRACK, Mode.DRY_RUN):
             return
-        self.last_frame = row["frame_id"]
+        frame_id = frame_number(row["frame_id"])
+        if frame_id <= self.last_frame:
+            return
+        if not finite_number(row["capture_s"]):
+            raise ValueError("Invalid capture time")
         age = 1000. * (self.clock() - row["capture_s"])
-        valid = row["valid"] and 0 <= age <= 120.
+        if not finite_number(age):
+            raise ValueError("Invalid target age")
+        valid = valid_flag(row["valid"]) and 0 <= age <= 120.
         self._write(Kind.TARGET, self.tx.target(
-            self.last_frame, row["dyaw_deg"], row["dpitch_deg"], valid, max(0, age)))
+            frame_id, row["dyaw_deg"], row["dpitch_deg"], valid, max(0, age)))
+        self.last_frame = frame_id
 
     def stop(self):
         self.mode = None

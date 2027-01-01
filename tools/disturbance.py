@@ -20,7 +20,7 @@ def delayed_target(delay_ms, phase=0.0, steps=1200):
     if (not isinstance(delay_ms, int) or delay_ms % 5 or not 0 <= delay_ms <= 120
             or not isinstance(steps, int) or steps < 401 or not math.isfinite(phase)):
         raise ValueError("Expected 0 to 120 ms in 5 ms increments and a valid time window")
-    pending = deque()
+    pending: deque[tuple[int, int, float, float]] = deque()
     yerr, perr = [], []
     with Rig() as rig:
         rig.start(Mode.TRACK)

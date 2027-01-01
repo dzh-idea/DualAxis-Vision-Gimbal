@@ -100,6 +100,8 @@ class BlobTracker:
             if not matches or (len(matches) > 1 and matches[1][0] - matches[0][0] < .12):
                 return missing
             area, point, confidence = matches[0][1]
+            if self._filtered is None:
+                raise RuntimeError("Tracker lost filter state during association")
             alpha = -math.expm1(-dt / self.tau)
             filtered = tuple(a + alpha * (b - a) for a, b in zip(self._filtered, point))
         self._raw, self._filtered, self._area, self._last_seen = point, filtered, area, t

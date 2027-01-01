@@ -14,7 +14,8 @@ def calibrate(paths, columns, rows, square_mm):
         raise ValueError("Check inner corner counts and square size")
     grid = np.zeros((columns * rows, 3), np.float32)
     grid[:, :2] = np.mgrid[:columns, :rows].T.reshape(-1, 2) * square_mm
-    views, size = [], None
+    views: list[np.ndarray] = []
+    size = None
     for path in sorted(set(Path(p).resolve() for p in paths)):
         image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
         if image is None:
@@ -25,10 +26,10 @@ def calibrate(paths, columns, rows, square_mm):
         ok, corners = cv2.findChessboardCornersSB(image, (columns, rows))
         if ok and not any(np.array_equal(corners, old) for old in views):
             views.append(corners)
-    if len(views) < 8:
+    if size is None or len(views) < 8:
         raise ValueError(f"Only {len(views)} checkerboards found, need at least 8 different views")
     rms, K, D, rs, ts = cv2.calibrateCamera([grid] * len(views), views, size, None, None)
-    Camera(*size, K, D)
+    Camera(size[0], size[1], K, D)
     residuals = []
     for v, r, t in zip(views, rs, ts):
         projected, _ = cv2.projectPoints(grid, r, t, K, D)
@@ -51,7 +52,7 @@ def register(camera, center, yaw, pitch, steps):
     if not np.isfinite(slopes).all() or np.linalg.cond(slopes) > 2:
         raise ValueError("Insufficient or collinear marker motion")
     mapping = np.linalg.inv(slopes)
-    Camera(*camera.size, camera.K, camera.dist, mapping)
+    Camera(camera.size[0], camera.size[1], camera.K, camera.dist, mapping)
     return mapping
 
 
@@ -70,7 +71,7 @@ def main(argv=None):
         sub.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.task == "intrinsics":
-        data = calibrate(args.images, *args.corners, args.square_mm)
+        data = calibrate(args.images, args.corners[0], args.corners[1], args.square_mm)
     else:
         camera = Camera.load(args.input)
         data = json.loads(args.input.read_text(encoding="utf-8"))

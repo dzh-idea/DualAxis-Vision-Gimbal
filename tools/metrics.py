@@ -97,7 +97,7 @@ def vision(rows):
         elif valid and lost_at is None:
             lost_at = capture
     count = len(seen)
-    elapsed = previous_done - first_done if count else None
+    elapsed = previous_done - first_done if previous_done is not None and first_done is not None else None
     fps = (count - 1) / elapsed if elapsed else None
     error = rms(errors)
     return Result(dict(
@@ -115,7 +115,7 @@ def vision(rows):
 
 def yaw(rows):
     """Require matched time and disturbance records from an independent reference."""
-    trials = [[], []]
+    trials: list[list[tuple[float, ...]]] = [[], []]
     for row in rows:
         flag = integer(row, "compensation")
         if flag not in (0, 1):
@@ -158,7 +158,7 @@ COUNTERS = ("imu_count", "control_count", "pair_count", "yaw_count", "pitch_coun
 
 def telemetry(rows, mode):
     """Isolate one complete session, retaining fault rows and rejecting restarts."""
-    samples = []
+    samples: list[dict] = []
     end = False
     boot_at_exit = False
     for row in rows:

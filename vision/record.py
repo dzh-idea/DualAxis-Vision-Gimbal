@@ -14,7 +14,9 @@ class Recorder:
         self.path = Path(directory)
         self.path.mkdir(parents=True, exist_ok=False)
         self.opts = opts
-        self._queue = queue.Queue(maxsize=64)
+        self._queue: queue.Queue = queue.Queue(maxsize=64)
+        self._state = threading.Lock()
+        self._closed = False
         self._failure = None
         metadata = dict(source=opts.source, mode=opts.mode, width=opts.width, height=opts.height,
                         color=opts.color, fps_requested=opts.fps, fast=opts.fast,
@@ -29,6 +31,12 @@ class Recorder:
         self._thread.start()
 
     def __call__(self, stream, item):
+        with self._state:
+            if self._closed:
+                raise OSError("Session recorder already closed")
+            self._enqueue(stream, item)
+
+    def _enqueue(self, stream, item):
         if self._failure is not None:
             raise OSError("Session recorder failed") from self._failure
         # Keep the image source identifiable if vision.csv is copied without
@@ -56,7 +64,7 @@ class Recorder:
                 if stream == "video":
                     if video is None:
                         video = cv2.VideoWriter(
-                            str(self.path / "capture.avi"), cv2.VideoWriter_fourcc(*"MJPG"),
+                            str(self.path / "capture.avi"), cv2.VideoWriter.fourcc(*"MJPG"),
                             self.opts.fps, (self.opts.width, self.opts.height))
                         if not video.isOpened():
                             raise OSError("Cannot open MJPG writer")
@@ -89,8 +97,13 @@ class Recorder:
                 self._failure = exc
 
     def close(self):
-        if self._thread.is_alive():
-            self._queue.put(None, timeout=5)
-            self._thread.join(timeout=10)
+        with self._state:
+            if not self._closed and self._thread.is_alive():
+                try:
+                    self._queue.put(None, timeout=5)
+                except queue.Full as exc:
+                    raise OSError("Session log could not drain") from exc
+            self._closed = True
+        self._thread.join(timeout=10)
         if self._failure is not None or self._thread.is_alive():
             raise OSError("Incomplete session log") from self._failure

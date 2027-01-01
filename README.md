@@ -10,7 +10,7 @@ I built this gimbal to keep a camera pointed at a target as its base moves. A Ra
 
 ## Try the camera pipeline
 
-From the repository root, start a fresh environment. On Linux use `python3` for the first command if your system has no `python` command.
+Clone the repository and create a fresh environment. On Linux, use `python3 -m venv .venv` if your system has no `python` command.
 
 ```sh
 git clone https://github.com/dzh-idea/DualAxis-Vision-Gimbal.git
@@ -83,11 +83,15 @@ python -m tools.imu_replay --demo --out runs/imu
 python -m tools.imu_replay --input runs/imu/input.csv --out runs/replay
 ```
 
-`verify.py` compiles six C suites, runs 83 Python tests and checks an optical feedback loop. The experiment runner saves CSV, JSON and SVG files under `runs/experiments/`. The bench plot uses only the recorded CSV. The delay and bias experiment prints JSON and uses virtual time. Linux users can also run `python -m tests.pty_link` to exercise pySerial on a private pseudo-terminal.
+`verify.py` compiles seven C suites, runs 109 Python tests and checks an optical feedback loop. The experiment runner saves CSV, JSON and SVG files under `runs/experiments/`. The bench plot uses only the recorded CSV. The delay and bias experiment prints JSON and uses virtual time. Linux users can also run `python -m tests.pty_link` to exercise pySerial on a private pseudo-terminal.
 
 The [IMU replay](docs/experiments.md#body-frame-imu-replay) passes 1,000 synthetic samples through the C estimator. The [CI workflow](.github/workflows/offline.yml) covers the host, Linux serial loopback and uncommissioned ARM build.
 
 To rebuild the STM32 firmware, install GNU Make and Arm GNU Toolchain with newlib-nano, then run `python firmware/build.py`. On Windows x64, `python firmware/build.py --windows-gcc` can install the pinned compiler in the local build cache. The build checks the ARM image and interrupt vectors. It has no flashing step.
+
+The camera worker owns the video handle until the driver finishes reading. A close timeout or a release failure ends verification with an error. A frame arriving after shutdown is discarded. The ARM builder checks the dependency manifest before staging files, then verifies the copies as well.
+
+The [serial regression tests](tests/test_frame_safety.c) exercise overlapping STOP frames and motor replies on the host. A command can still decode before an overlapping STOP. The motor bus waits for 1 ms of silence before accepting a reply, but a corrupt or delayed reply can still look valid. Review the [receiver limits](protocol/README.md#receiver-boundaries) before bench testing. Drive timing and physical stopping still require independent checks.
 
 ## Source and terms
 

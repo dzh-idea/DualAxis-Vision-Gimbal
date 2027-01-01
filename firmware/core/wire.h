@@ -17,6 +17,7 @@ typedef struct {
     size_t n;
     uint32_t errors;
     bool commands_only;
+    uint8_t stop_window[14];
 } Decoder;
 uint16_t get16(const uint8_t *p);
 uint32_t get32(const uint8_t *p);

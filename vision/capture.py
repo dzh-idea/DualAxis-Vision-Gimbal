@@ -25,7 +25,7 @@ class Latest:
     def __init__(self, capture):
         self.capture = capture
         self._ready = threading.Condition()
-        self._slot = self._error = None
+        self._slot = self._error = self._release_error = None
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
@@ -39,6 +39,8 @@ class Latest:
                 if not ok or frame is None:
                     raise OSError("USB capture failed")
                 with self._ready:
+                    if self._stop.is_set():
+                        break
                     self._slot = index, captured, frame
                     self._ready.notify()
                 index += 1
@@ -47,38 +49,52 @@ class Latest:
                 self._error = exc
                 self._ready.notify()
         finally:
-            self.capture.release()
+            try:
+                self.capture.release()
+            except Exception as exc:
+                self._release_error = exc
 
     def take(self, timeout=.005):
         with self._ready:
-            if self._slot is None and self._error is None:
-                self._ready.wait(timeout)
+            self._ready.wait_for(
+                lambda: self._stop.is_set() or self._slot is not None or self._error is not None,
+                timeout=timeout)
+            if self._stop.is_set():
+                raise RuntimeError("Camera is closed")
             if self._error is not None:
                 raise self._error
             result, self._slot = self._slot, None
             return result
 
     def close(self):
-        self._stop.set()
+        with self._ready:
+            self._stop.set()
+            self._slot = None
+            self._ready.notify_all()
         self._worker.join(timeout=.5)
+        if self._worker.is_alive():
+            raise TimeoutError("Camera worker did not stop; release unconfirmed")
+        if self._release_error is not None:
+            raise OSError("Camera release failed") from self._release_error
 
 
 def camera(index, width, height, fps):
     # Original USB/V4L2 preference, with default backend fallback.
-    if sys.platform.startswith("linux"):
-        cap = cv2.VideoCapture(index, cv2.CAP_V4L2)
-        if not cap.isOpened():
+    backends = [(index, cv2.CAP_V4L2), (index,)] if sys.platform.startswith("linux") else [(index,)]
+    for args in backends:
+        cap = cv2.VideoCapture(*args)
+        try:
+            if cap.isOpened():
+                for prop, value in [(cv2.CAP_PROP_FRAME_WIDTH, width),
+                                    (cv2.CAP_PROP_FRAME_HEIGHT, height),
+                                    (cv2.CAP_PROP_FPS, fps), (cv2.CAP_PROP_BUFFERSIZE, 1)]:
+                    cap.set(prop, value)
+                return Latest(cap)
+        except BaseException:
             cap.release()
-            cap = cv2.VideoCapture(index)
-    else:
-        cap = cv2.VideoCapture(index)
-    if not cap.isOpened():
+            raise
         cap.release()
-        raise OSError(f"Cannot open USB camera {index}")
-    for prop, value in [(cv2.CAP_PROP_FRAME_WIDTH, width), (cv2.CAP_PROP_FRAME_HEIGHT, height),
-                        (cv2.CAP_PROP_FPS, fps), (cv2.CAP_PROP_BUFFERSIZE, 1)]:
-        cap.set(prop, value)
-    return Latest(cap)
+    raise OSError(f"Cannot open USB camera {index}")
 
 
 def replay(opts):

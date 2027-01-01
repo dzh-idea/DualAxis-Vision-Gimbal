@@ -4,7 +4,9 @@ import unittest
 import cv2
 import numpy as np
 
-if __package__:
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
     from .tracker import BlobTracker
 else:
     from tracker import BlobTracker

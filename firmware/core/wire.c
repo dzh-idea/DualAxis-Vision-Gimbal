@@ -52,18 +52,22 @@ size_t wire_write(const Packet *p, uint8_t out[FRAME_MAX])
 bool wire_read(Decoder *d, uint8_t byte, Packet *out)
 {
     uint8_t *b = d->buf;
-    d->buf[d->n++] = byte;
-    /* A complete emergency STOP must preempt even a valid-looking but
-       incomplete TARGET. Other commands never override a partial frame. */
-    if (d->commands_only && d->n>14) {
-        uint8_t *t=b+d->n-14;
+    /* Observe STOP independently of normal frame consumption. A truncated
+       command may end in an otherwise correct CRC with the STOP's 0xa5
+       completing that CRC. Never lose a STOP at such an overlap. */
+    if (d->commands_only) {
+        uint8_t *t=d->stop_window;
+        memmove(t,t+1,13);
+        t[13]=byte;
         if (t[0]==0xa5 && t[1]==0x5a && t[2]==1 && t[3]==STOP &&
             !get16(t+4) && crc(t+2,10)==get16(t+12)) {
-            ++d->errors;
-            memmove(b,t,14);
-            d->n=14;
+            if (d->n!=13) ++d->errors;
+            d->n=0;
+            *out=(Packet){.kind=STOP,.seq=get16(t+6),.ms=get32(t+8)};
+            return true;
         }
     }
+    d->buf[d->n++] = byte;
     while (d->n) {
         if (b[0] == 0xa5 && (d->n < 2 || b[1] == 0x5a)) {
             if (d->n < 6) break;

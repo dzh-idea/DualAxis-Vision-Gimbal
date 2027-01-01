@@ -30,7 +30,7 @@ class SensorReplay(unittest.TestCase):
         self.assertEqual([x[1:] for x in normal], [x[1:] for x in wrapped])
 
     def test_sensor_rejection_needs_new_bias_window(self):
-        resting = [(5000 * i, 5000 * i, 0, 0, -1, 0, 0, 0) for i in range(1, 802)]
+        resting: list[tuple[int, ...]] = [(5000 * i, 5000 * i, 0, 0, -1, 0, 0, 0) for i in range(1, 802)]
         for failure in ("saturation", "skew", "gap"):
             with self.subTest(failure):
                 samples = resting.copy()

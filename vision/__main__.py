@@ -118,6 +118,8 @@ def run(a):
         if a.preview:
             stack.callback(cv2.destroyAllWindows)
         if a.source == "camera":
+            if process is None:
+                raise RuntimeError("Missing live camera pipeline")
             live = capture.camera(a.camera, a.width, a.height, a.fps)
             stack.callback(live.close)
             first = live.take(3.)
@@ -166,6 +168,8 @@ def run(a):
             else:
                 time.sleep(.003)
                 continue
+            if process is None:
+                raise RuntimeError("Missing image pipeline")
             frame_id, last_frame, image = sample[:3]
             media_time = sample[3] if offline else None
             row = process.process(image, frame_id, last_frame, scene_s=media_time)

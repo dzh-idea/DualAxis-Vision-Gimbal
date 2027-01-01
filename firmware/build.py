@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -67,10 +68,32 @@ def prepare(cache, fetch):
         ensure(src, url, digest, fetch)
         dst = OUT / "deps" / name
         if src != dst:
-            dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+            if checksum(dst) != digest:
+                raise SystemExit(f"Staging SHA-256 mismatch: {dst}")
 
     entries = (HERE / "deps.sha256").read_text(encoding="ascii").splitlines()
+    # Windows can return ACCESS_DENIED when multiple threads concurrently
+    # create the same parent. Validate the complete list before writing it.
+    names = set()
+    directories = set()
+    for entry in entries:
+        fields = entry.split()
+        if len(fields) != 2 or not re.fullmatch(r"[a-f0-9]{64}", fields[0]):
+            raise SystemExit("Invalid dependency manifest entry")
+        name = fields[1]
+        parts = name.split("/")
+        if (len(parts) < 2 or parts[0] not in REPOS or name.casefold() in names
+                or not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", s) for s in parts)):
+            raise SystemExit(f"Invalid or repeated dependency manifest path: {name}")
+        names.add(name.casefold())
+        directories.add((OUT / "deps" / name).parent)
+        if fetch:
+            directories.add((cache / "deps" / name).parent)
+    if not names:
+        raise SystemExit("Empty dependency manifest")
+    for directory in sorted(directories):
+        directory.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(5) as jobs:
         list(jobs.map(stage, entries))
     print(f"Verified {len(entries)} files (including licenses and STM32 startup).", flush=True)
@@ -84,7 +107,10 @@ def verify(env):
             or not struct.unpack_from("<I", header, 36)[0] & 0x400
             or not (OUT / "gimbal.map").stat().st_size):
         raise SystemExit("Missing little-endian ARM ELF32 hard-float image or link map")
-    nm = subprocess.check_output([shutil.which("arm-none-eabi-nm", path=env["PATH"]),
+    nm_tool = shutil.which("arm-none-eabi-nm", path=env["PATH"])
+    if nm_tool is None:
+        raise SystemExit("arm-none-eabi-nm missing from the ARM toolchain")
+    nm = subprocess.check_output([nm_tool,
                                   "-n", "build/arm/gimbal.elf"], cwd=HERE, env=env)
     symbols = {}
     for line in nm.decode("ascii", "replace").splitlines():

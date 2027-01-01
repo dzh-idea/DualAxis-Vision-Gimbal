@@ -5,6 +5,9 @@
 typedef bool (*BusSend)(void *ctx, const uint8_t *bytes, size_t length);
 typedef struct {
     f32c_parser_t parser;
+    f32c_angle_t candidate;
+    uint32_t received_us;
+    uint8_t reply_bytes;
     uint32_t stamp[2], count[2], pairs, timeouts, unexpected, request_us, idle_us, boot_us;
     int32_t feedback[2], pending[2], snapshot[2];
     uint16_t rpm[2];

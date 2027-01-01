@@ -1,6 +1,7 @@
 """Pi/MCU v1 wire format. Importable without serial or OpenCV."""
 from binascii import crc_hqx
 from enum import IntEnum
+from numbers import Integral, Real
 from typing import NamedTuple
 import math
 import struct
@@ -51,6 +52,10 @@ SIZES = {Kind.HEARTBEAT: 0, Kind.TARGET: TARGET.size, Kind.MODE: MODE.size,
 
 
 def encode(kind, seq, time_ms, payload=b""):
+    if any(isinstance(v, bool) or not isinstance(v, Integral) for v in (kind, seq, time_ms)):
+        raise ValueError("Packet fields must be integers")
+    if not 0 <= seq <= 0xffff or not 0 <= time_ms <= 0xffffffff:
+        raise ValueError("Packet field out of range")
     if len(payload) != SIZES[Kind(kind)]:
         raise ValueError("Invalid payload length")
     body = HEADER.pack(MAGIC, 1, kind, len(payload), seq, time_ms) + payload
@@ -70,19 +75,49 @@ def decode(packet):
     return {}
 
 
+def finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return False
+    try:
+        return math.isfinite(value)
+    except (ValueError, OverflowError):
+        return False
+
+
+def frame_number(value):
+    if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
+        raise ValueError("Frame id must be a non-negative integer")
+    return int(value)
+
+
+def valid_flag(value):
+    # CSV and detector adapters may use integer zero/one, never truthy text.
+    if not isinstance(value, Integral) or value not in (0, 1):
+        raise ValueError("Validity flag must be boolean or integer zero/one")
+    return bool(value)
+
+
 class Sender:
     def __init__(self, clock_ms=None):
         self.clock = clock_ms or (lambda: time.monotonic_ns() // 1_000_000)
         self.seq = 0
 
     def send(self, kind, data=b""):
-        self.seq = (self.seq + 1) & 0xffff
-        return encode(kind, self.seq, int(self.clock()) & 0xffffffff, data)
+        seq = (self.seq + 1) & 0xffff
+        stamp = self.clock()
+        if not finite_number(stamp) or stamp < 0:
+            raise ValueError("Invalid sender clock")
+        packet = encode(kind, seq, int(stamp) & 0xffffffff, data)
+        self.seq = seq
+        return packet
 
     def heartbeat(self):
         return self.send(Kind.HEARTBEAT)
 
     def mode(self, mode, token=0):
+        if (any(isinstance(v, bool) or not isinstance(v, Integral) for v in (mode, token))
+                or not 0 <= token <= 0xffffffff):
+            raise ValueError("Invalid mode or token")
         return self.send(Kind.MODE, MODE.pack(Mode(mode), token))
 
     def stop(self):
@@ -92,9 +127,12 @@ class Sender:
         return self.send(Kind.CLEAR)
 
     def target(self, frame_id, dyaw_deg, dpitch_deg, valid=True, age_ms=0):
+        frame_id = frame_number(frame_id)
+        valid = valid_flag(valid)
         if not valid:
             dyaw_deg = dpitch_deg = 0
-        if not all(math.isfinite(v) for v in (dyaw_deg, dpitch_deg, age_ms)) or age_ms < 0:
+        if (not all(finite_number(v) for v in (dyaw_deg, dpitch_deg, age_ms))
+                or age_ms < 0 or max(abs(float(dyaw_deg)), abs(float(dpitch_deg))) > 3.4028234663852886e38):
             raise ValueError("Invalid target or age")
         return self.send(Kind.TARGET, TARGET.pack(frame_id & 0xffffffff, dyaw_deg,
                          dpitch_deg, bool(valid), min(65535, math.ceil(age_ms))))

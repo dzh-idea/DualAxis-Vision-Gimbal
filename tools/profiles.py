@@ -79,7 +79,7 @@ def scan(durations=DEFAULT_TIMES, hz=100, limits=None, signs=(1, 1)):
             raise ValueError("Profile exceeds configured limits, minimum segment times: %r" % (minimum,))
     corners = directed_corners(signs)
     tick = 0
-    yield Reference(0, *corners[0], "start")
+    yield Reference(0, corners[0][0], corners[0][1], "start")
     for i, count in enumerate(steps):
         (x, y), (ex, ey) = corners[i:i + 2]
         for j in range(1, count + 1):
@@ -111,7 +111,7 @@ def scan_budget(durations=RUN_TIMES, speed=(130, 100), accel=(250, 450),
     _positive(ticks)
     shortest = [math.ceil(t-1e-9)/100 for t in ticks]
     segments, reasons = [], []
-    pre_min = 0
+    pre_min = 0.
     for i, (axis, d) in enumerate((("yaw", 120), ("pitch", 25))):
         if travel[i] < d+.5:
             reasons.append(f"{axis} travel {travel[i]} < {d+.5} deg including tolerance")
@@ -160,7 +160,7 @@ def load_schedule(path):
                   for i, r in enumerate(csv.DictReader(stream), 1)]
     if len(points) != 416 or points[0].time_s != 0:
         raise ValueError("Need 416 points, starting at time 0")
-    previous = -1
+    previous = -1.
     for point in points:
         if not (math.isfinite(point.time_s) and point.time_s > previous
                 and abs(point.yaw_deg) <= 30 and abs(point.pitch_deg) <= 10):

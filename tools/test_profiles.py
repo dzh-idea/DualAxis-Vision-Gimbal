@@ -1,5 +1,7 @@
 import unittest
-if __package__:
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
     from .profiles import CORNERS, scan, endurance, requirements, min_times
 else:
     from profiles import CORNERS, scan, endurance, requirements, min_times

@@ -58,7 +58,7 @@ class Association(unittest.TestCase):
 class SensorControl(unittest.TestCase):
     def test_motion_cannot_be_averaged_into_startup_bias(self):
         for sign in (1, -1):
-            def readings():
+            def readings(sign=sign):
                 for i in range(800):
                     omega = sign * (.9 if i < 200 else -.9 if i < 400 else .2)
                     ts = 5000 * (i + 1)

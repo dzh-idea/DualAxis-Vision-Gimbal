@@ -89,9 +89,10 @@ def render(rows):
             ([float(r["truth_yaw_deg"]) for r in rows], 301, 9, blue),
             ([float(r["truth_pitch_deg"]) for r in rows], 301, 9, plum)):
         for i in range(1, len(rows)):
-            if None not in series[i-1:i+1]:
-                pen.line([(tx(rows[j]), baseline - scale * series[j])
-                          for j in (i-1, i)], fill=color, width=3)
+            start_value, end_value = series[i-1], series[i]
+            if start_value is not None and end_value is not None:
+                pen.line([(tx(rows[i-1]), baseline - scale * start_value),
+                          (tx(rows[i]), baseline - scale * end_value)], fill=color, width=3)
     frames = []
     for i in range(1, len(rows), 2):
         img = base.copy()
